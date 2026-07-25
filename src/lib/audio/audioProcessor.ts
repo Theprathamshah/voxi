@@ -51,17 +51,15 @@ export async function initRnnoise(): Promise<any> {
 
   // Dynamically import to ensure modules are only loaded in the client browser
   const { default: createRNNWasmModuleSync } = await import(
-    // @ts-ignore
-    '@timephy/rnnoise-wasm/dist/generated/rnnoise-sync'
+    './rnnoise/rnnoise-sync'
   );
   const { default: RnnoiseProcessor } = await import(
-    // @ts-ignore
-    '@timephy/rnnoise-wasm/dist/RnnoiseProcessor'
+    './rnnoise/RnnoiseProcessor'
   );
 
   // createRNNWasmModuleSync loads and compiles the WASM binary synchronously
   // using an inlined Base64 string.
-  const wasmModule = createRNNWasmModuleSync();
+  const wasmModule = createRNNWasmModuleSync() as any;
   
   // Instantiate RnnoiseProcessor, which internally calls wasmModule._malloc
   // to allocate in-memory buffers for RNNoise state and PCM audio samples.
@@ -180,7 +178,7 @@ export async function processVideoPipeline(
     audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
     
     // decodeAudioData consumes the buffer, slice it to keep the original safe
-    const decodedBuffer = await audioCtx.decodeAudioData(extractedWavData.buffer.slice(0));
+    const decodedBuffer = await audioCtx.decodeAudioData(extractedWavData.buffer.slice(0) as ArrayBuffer);
     const channelData = decodedBuffer.getChannelData(0);
     const duration = decodedBuffer.duration;
 
@@ -233,7 +231,7 @@ export async function processVideoPipeline(
     const mp3Data = (await ffmpeg.readFile(outputMp3Name)) as Uint8Array;
     
     onStatus('Creating playback URL...');
-    const mp3Blob = new Blob([mp3Data], { type: 'audio/mp3' });
+    const mp3Blob = new Blob([mp3Data as any], { type: 'audio/mp3' });
     const mp3Url = URL.createObjectURL(mp3Blob);
 
     // Clean up temporary files on virtual FS to free browser/WASM memory
