@@ -1,27 +1,53 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { processVideoPipeline, destroyRnnoise } from '@/lib/audio/audioProcessor';
-import { FileVideo, Play, CheckCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { 
+  FileVideo, 
+  Play, 
+  CheckCircle, 
+  RefreshCw, 
+  Trash2, 
+  Settings, 
+  Activity, 
+  Download, 
+  Sliders, 
+  Music, 
+  Sparkles,
+  Clock
+} from 'lucide-react';
+
+type PipelineStep = 'idle' | 'ffmpeg_init' | 'extracting' | 'denoising' | 'encoding' | 'done' | 'error';
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
-  const [processing, setProcessing] = useState<boolean>(false);
-  const [status, setStatus] = useState<string>('Idle. Select a video file to begin.');
-  const [logs, setLogs] = useState<string[]>([]);
-  const [outputUrl, setOutputUrl] = useState<string | null>(null);
-  const [duration, setDuration] = useState<number | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoDuration, setVideoDuration] = useState<number>(0);
+  const [startTime, setStartTime] = useState<number>(0);
+  const [endTime, setEndTime] = useState<number>(0);
+  
+  // Pipeline Settings
+  const [denoise, setDenoise] = useState<boolean>(true);
+  const [bitrate, setBitrate] = useState<'128k' | '192k' | '320k'>('192k');
 
-  // Clean up WebAssembly memory allocations when the component is unmounted
+  // Process States
+  const [processing, setProcessing] = useState<boolean>(false);
+  const [currentStep, setCurrentStep] = useState<PipelineStep>('idle');
+  const [statusText, setStatusText] = useState<string>('Ready');
+  const [outputUrl, setOutputUrl] = useState<string | null>(null);
+  const [cleanedDuration, setCleanedDuration] = useState<number | null>(null);
+  const [isPlayingCleaned, setIsPlayingCleaned] = useState<boolean>(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cleanAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Clean up memory allocations on unmount
   useEffect(() => {
     return () => {
       destroyRnnoise();
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
     };
-  }, []);
-
-  const addLog = (message: string) => {
-    setLogs((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${message}`]);
-  };
+  }, [videoUrl]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -30,12 +56,47 @@ export default function Home() {
         alert('Please select an MP4 video file.');
         return;
       }
+
+      if (videoUrl) {
+        URL.revokeObjectURL(videoUrl);
+      }
+
+      const url = URL.createObjectURL(selectedFile);
       setFile(selectedFile);
+      setVideoUrl(url);
       setOutputUrl(null);
-      setDuration(null);
-      setLogs([]);
-      setStatus(`Loaded file: ${selectedFile.name} (${(selectedFile.size / 1024 / 1024).toFixed(2)} MB)`);
-      addLog(`File loaded: ${selectedFile.name}`);
+      setCleanedDuration(null);
+      setCurrentStep('idle');
+      setStatusText('Video loaded');
+      
+      const tempVideo = document.createElement('video');
+      tempVideo.src = url;
+      tempVideo.onloadedmetadata = () => {
+        const dur = tempVideo.duration;
+        setVideoDuration(dur);
+        setStartTime(0);
+        setEndTime(dur);
+      };
+    }
+  };
+
+  const handleStartSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = parseFloat(e.target.value);
+    if (val < endTime - 0.5) {
+      setStartTime(val);
+      if (videoRef.current) {
+        videoRef.current.currentTime = val;
+      }
+    }
+  };
+
+  const handleEndSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = parseFloat(e.target.value);
+    if (val > startTime + 0.5) {
+      setEndTime(val);
+      if (videoRef.current) {
+        videoRef.current.currentTime = val;
+      }
     }
   };
 
@@ -44,23 +105,40 @@ export default function Home() {
 
     setProcessing(true);
     setOutputUrl(null);
-    setDuration(null);
-    setLogs([]);
-    addLog('Starting video-to-audio extraction and noise reduction pipeline...');
+    setCleanedDuration(null);
+    setCurrentStep('ffmpeg_init');
 
     try {
-      const result = await processVideoPipeline(file, (msg) => {
-        setStatus(msg);
-        addLog(msg);
-      });
+      const result = await processVideoPipeline(
+        file,
+        {
+          startTime,
+          endTime,
+          denoise,
+          bitrate,
+        },
+        (msg) => {
+          setStatusText(msg);
+          
+          if (msg.includes('Initializing')) {
+            setCurrentStep('ffmpeg_init');
+          } else if (msg.includes('Extracting')) {
+            setCurrentStep('extracting');
+          } else if (msg.includes('Applying') || msg.includes('Voice')) {
+            setCurrentStep('denoising');
+          } else if (msg.includes('Finalizing') || msg.includes('Exporting')) {
+            setCurrentStep('encoding');
+          }
+        }
+      );
 
       setOutputUrl(result.mp3Url);
-      setDuration(result.duration);
-      setStatus('Success! Cleaned MP3 is ready.');
-      addLog(`Pipeline complete. Output MP3 duration: ${Math.round(result.duration)}s`);
+      setCleanedDuration(result.duration);
+      setCurrentStep('done');
+      setStatusText('Cleaned audio output is ready!');
     } catch (error: any) {
-      setStatus(`Failed: ${error?.message || error || 'Unknown error'}`);
-      addLog(`Pipeline error: ${error?.message || error || 'Unknown error'}`);
+      setCurrentStep('error');
+      setStatusText(`Pipeline failed: ${error?.message || error}`);
     } finally {
       setProcessing(false);
     }
@@ -68,159 +146,408 @@ export default function Home() {
 
   const handleClear = () => {
     setFile(null);
+    if (videoUrl) {
+      URL.revokeObjectURL(videoUrl);
+      setVideoUrl(null);
+    }
     setOutputUrl(null);
-    setDuration(null);
-    setLogs([]);
-    setStatus('Idle. Select a video file to begin.');
+    setCleanedDuration(null);
+    setCurrentStep('idle');
+    setStatusText('Ready');
     destroyRnnoise();
   };
 
+  // Sync animation state with cleaned audio player
+  useEffect(() => {
+    const audio = cleanAudioRef.current;
+    if (!audio) return;
+
+    const onPlay = () => setIsPlayingCleaned(true);
+    const onPause = () => setIsPlayingCleaned(false);
+
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onPause);
+
+    return () => {
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onPause);
+    };
+  }, [outputUrl]);
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans">
-      <header className="border-b border-zinc-800 p-6">
-        <div className="max-w-4xl mx-auto flex items-center justify-between">
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
+      {/* Background gradients */}
+      <div className="absolute top-0 left-0 w-full h-[600px] bg-gradient-to-b from-indigo-500/10 via-purple-500/5 to-transparent pointer-events-none" />
+      <div className="absolute top-[20%] right-[-10%] w-[500px] h-[500px] bg-emerald-500/5 rounded-full blur-[120px] pointer-events-none" />
+      <div className="absolute bottom-[10%] left-[-15%] w-[600px] h-[600px] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none" />
+
+      {/* Header */}
+      <header className="relative z-10 border-b border-zinc-900 bg-zinc-950/60 backdrop-blur-md p-5 px-6">
+        <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="bg-emerald-500 text-zinc-950 p-2 rounded-lg font-bold tracking-tight">
-              CM
+            <div className="bg-gradient-to-tr from-emerald-500 to-teal-400 text-zinc-950 p-2 rounded-xl shadow-lg shadow-emerald-500/20 font-black tracking-tight">
+              <Sparkles className="w-5 h-5 text-zinc-950" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">ClearMic</h1>
-              <p className="text-xs text-zinc-400">Zero-Cost Client-Side Audio Denoising</p>
+              <div className="flex items-center gap-2">
+                <span className="text-xl font-black tracking-tight bg-gradient-to-r from-emerald-400 to-teal-200 bg-clip-text text-transparent">
+                  ClearMic
+                </span>
+                <span className="text-[10px] bg-zinc-900 border border-zinc-800 text-emerald-400 px-2 py-0.5 rounded-full font-bold">
+                  PRO
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400 font-medium">Professional Background Noise Cancellation</p>
             </div>
           </div>
-          <div className="text-xs text-zinc-500 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded">
-            WebAssembly Pipeline (ffmpeg.wasm + rnnoise-wasm)
+
+          <div className="flex items-center gap-4">
+            <div className="text-xs font-semibold text-zinc-400 bg-zinc-900/60 border border-zinc-800/80 px-4 py-2 rounded-xl backdrop-blur">
+              ⚡ Secure local offline processing
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-4xl w-full mx-auto p-6 flex flex-col gap-6">
-        {/* Upload Card */}
-        <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 flex flex-col gap-4">
-          <h2 className="text-lg font-medium text-zinc-200">1. Upload MP4 Video</h2>
-          <div className="border-2 border-dashed border-zinc-800 hover:border-zinc-700 transition rounded-lg p-8 flex flex-col items-center justify-center gap-4 bg-zinc-950/50">
-            <FileVideo className="w-12 h-12 text-zinc-500" />
-            <div className="text-center">
-              <label htmlFor="video-upload" className="cursor-pointer bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-4 py-2 rounded font-medium text-sm transition inline-block">
-                Choose MP4 File
-              </label>
-              <input 
-                id="video-upload" 
-                type="file" 
-                accept="video/mp4" 
-                onChange={handleFileChange} 
-                className="hidden" 
-                disabled={processing}
-              />
-              <p className="text-xs text-zinc-500 mt-2">Maximum recommended file size: 50MB (to prevent WebAssembly memory issues)</p>
-            </div>
-          </div>
-
-          {file && (
-            <div className="flex items-center justify-between bg-zinc-950 p-4 border border-zinc-800 rounded-lg">
-              <div className="flex items-center gap-3">
-                <div className="bg-zinc-900 p-2 rounded">
-                  <FileVideo className="w-5 h-5 text-emerald-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-zinc-300 truncate max-w-md">{file.name}</p>
-                  <p className="text-xs text-zinc-500">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
-                </div>
-              </div>
-              <button 
-                onClick={handleClear} 
-                className="text-zinc-400 hover:text-red-400 p-2 rounded hover:bg-zinc-900 transition"
-                disabled={processing}
-                title="Clear selected file and free WASM memory"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Processing Actions */}
-        {file && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 flex flex-col gap-4">
-            <h2 className="text-lg font-medium text-zinc-200">2. Run Suppression Pipeline</h2>
-            <div className="flex items-center gap-4">
-              <button
-                onClick={startPipeline}
-                disabled={processing}
-                className="flex items-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 px-6 py-3 rounded-lg font-semibold transition"
-              >
-                {processing ? (
-                  <>
-                    <RefreshCw className="w-5 h-5 animate-spin" />
-                    Processing...
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-5 h-5" />
-                    Clean Audio Now
-                  </>
-                )}
-              </button>
-
-              <div className="text-sm">
-                <span className="text-zinc-400">Status: </span>
-                <span className={`font-semibold ${processing ? 'text-amber-400' : 'text-emerald-400'}`}>
-                  {status}
+      {/* Main Grid */}
+      <main className="relative z-10 flex-1 max-w-5xl w-full mx-auto p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch">
+        
+        {/* Left Side: Upload, Video Trimmer, Settings */}
+        <div className="md:col-span-7 flex flex-col gap-6">
+          
+          {/* Upload and Video Section */}
+          <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-5">
+            <div className="flex items-center justify-between border-b border-zinc-800/60 pb-3">
+              <h2 className="text-sm font-bold tracking-tight text-zinc-200 flex items-center gap-2">
+                <span className="flex items-center justify-center w-5 h-5 rounded-lg bg-emerald-500/10 text-emerald-400 text-xs font-bold">
+                  1
                 </span>
+                Source Video
+              </h2>
+              {file && (
+                <button 
+                  onClick={handleClear} 
+                  className="text-xs text-zinc-400 hover:text-red-400 flex items-center gap-1.5 transition px-2 py-1 rounded-md hover:bg-zinc-800/50"
+                  disabled={processing}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear File
+                </button>
+              )}
+            </div>
+
+            {!file ? (
+              <div className="border-2 border-dashed border-zinc-800 hover:border-zinc-700/80 transition rounded-xl p-10 flex flex-col items-center justify-center gap-4 bg-zinc-950/40 hover:bg-zinc-950/70 cursor-pointer relative group">
+                <input 
+                  id="video-upload" 
+                  type="file" 
+                  accept="video/mp4" 
+                  onChange={handleFileChange} 
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  disabled={processing}
+                />
+                <div className="p-4 bg-zinc-900 border border-zinc-800 rounded-2xl group-hover:scale-105 transition duration-300 shadow-md">
+                  <FileVideo className="w-8 h-8 text-zinc-400 group-hover:text-emerald-400 transition" />
+                </div>
+                <div className="text-center max-w-sm">
+                  <p className="font-semibold text-sm text-zinc-200 group-hover:text-emerald-400 transition">Drag & drop or click to upload video</p>
+                  <p className="text-xs text-zinc-500 mt-1.5">Supports MP4 format. Denoising, conversion, and exporting happen instantly inside your browser.</p>
+                </div>
               </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {videoUrl && (
+                  <div className="aspect-video w-full rounded-xl overflow-hidden border border-zinc-850 shadow-inner bg-zinc-950 relative">
+                    <video 
+                      ref={videoRef}
+                      src={videoUrl} 
+                      controls 
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                )}
+                
+                {/* Trimming Panel */}
+                <div className="bg-zinc-950/60 border border-zinc-850 rounded-xl p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
+                    <div className="flex items-center gap-1.5">
+                      <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                      Select Range
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div>Start: <span className="text-emerald-400 font-mono font-bold">{startTime.toFixed(1)}s</span></div>
+                      <div>End: <span className="text-emerald-400 font-mono font-bold">{endTime.toFixed(1)}s</span></div>
+                    </div>
+                  </div>
+
+                  {/* Dual Sliders */}
+                  <div className="flex flex-col gap-4 py-2">
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Start Position</label>
+                      <input 
+                        type="range" 
+                        min={0} 
+                        max={videoDuration} 
+                        step={0.1}
+                        value={startTime} 
+                        onChange={handleStartSliderChange}
+                        className="w-full accent-emerald-500 bg-zinc-800 rounded-lg cursor-pointer h-1.5"
+                        disabled={processing}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">End Position</label>
+                      <input 
+                        type="range" 
+                        min={0} 
+                        max={videoDuration} 
+                        step={0.1}
+                        value={endTime} 
+                        onChange={handleEndSliderChange}
+                        className="w-full accent-emerald-500 bg-zinc-800 rounded-lg cursor-pointer h-1.5"
+                        disabled={processing}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 bg-zinc-900/60 p-2.5 rounded-lg border border-zinc-850">
+                    <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                    Extraction length: <span className="text-zinc-300 font-bold">{(endTime - startTime).toFixed(1)} seconds</span> of video.
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Settings Panel */}
+          <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-4">
+            <h2 className="text-sm font-bold tracking-tight text-zinc-200 flex items-center gap-2 border-b border-zinc-800/60 pb-3">
+              <Settings className="w-4 h-4 text-emerald-400" />
+              Extraction Options
+            </h2>
+            
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              
+              {/* Denoise toggle */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-semibold text-zinc-400 font-medium">Audio Enhancement</span>
+                <div className="flex items-center gap-3 mt-1.5">
+                  <button
+                    onClick={() => setDenoise(true)}
+                    disabled={processing}
+                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+                      denoise 
+                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
+                        : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                    }`}
+                  >
+                    Clean Voice (AI)
+                  </button>
+                  <button
+                    onClick={() => setDenoise(false)}
+                    disabled={processing}
+                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
+                      !denoise 
+                        ? 'bg-zinc-850 border-zinc-700 text-zinc-300' 
+                        : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                    }`}
+                  >
+                    Original Audio
+                  </button>
+                </div>
+                <p className="text-[10px] text-zinc-500 leading-normal mt-1">
+                  Isolates human speech and suppresses background noise.
+                </p>
+              </div>
+
+              {/* Bitrate Selector */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-semibold text-zinc-400 font-medium">Output Quality</span>
+                <div className="flex items-center gap-2 mt-1.5">
+                  {(['128k', '192k', '320k'] as const).map((rate) => (
+                    <button
+                      key={rate}
+                      onClick={() => setBitrate(rate)}
+                      disabled={processing}
+                      className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition ${
+                        bitrate === rate 
+                          ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
+                          : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                      }`}
+                    >
+                      {rate === '128k' ? 'Standard' : rate === '192k' ? 'High' : 'Ultra'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-zinc-500 leading-normal mt-1">
+                  Higher settings produce clearer outputs with slightly larger file sizes.
+                </p>
+              </div>
+
             </div>
           </section>
-        )}
 
-        {/* Output Audio Card */}
-        {outputUrl && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 flex flex-col gap-4">
-            <h2 className="text-lg font-medium text-zinc-200 flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-emerald-400" />
-              3. Play Denoised Audio
-            </h2>
-            <div className="bg-zinc-950 p-6 border border-zinc-800 rounded-lg flex flex-col gap-4">
-              <div className="flex items-center justify-between text-sm">
-                <div>
-                  <p className="font-semibold text-zinc-300">Cleaned Audio Output</p>
-                  <p className="text-xs text-zinc-500">Format: MP3 (128kbps) {duration && `• Duration: ${Math.round(duration)}s`}</p>
+        </div>
+
+        {/* Right Side: Visual Pipeline, Results */}
+        <div className="md:col-span-5 flex flex-col gap-6">
+
+          {/* Action Trigger Card */}
+          <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-5 justify-between">
+            <div className="flex flex-col gap-1">
+              <h2 className="text-sm font-bold tracking-tight text-zinc-200">Process Audio</h2>
+              <p className="text-xs text-zinc-500">Run transcode and audio cleanup instantly</p>
+            </div>
+
+            <button
+              onClick={startPipeline}
+              disabled={processing || !file}
+              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-3 transition shadow-lg ${
+                !file 
+                  ? 'bg-zinc-800/40 border border-zinc-800/60 text-zinc-500 cursor-not-allowed'
+                  : processing
+                    ? 'bg-amber-500/10 border border-amber-500/40 text-amber-400'
+                    : 'bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 hover:opacity-95 shadow-emerald-500/10 cursor-pointer active:scale-[0.98]'
+              }`}
+            >
+              {processing ? (
+                <>
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  Isolating Voice...
+                </>
+              ) : (
+                <>
+                  <Play className="w-5 h-5 fill-current" />
+                  Clean & Export Audio
+                </>
+              )}
+            </button>
+
+            {/* Step flow */}
+            {file && (
+              <div className="flex flex-col gap-3 mt-2 bg-zinc-950/40 border border-zinc-850 p-4 rounded-xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold tracking-widest text-zinc-500 uppercase">Status Tracker</span>
+                  <span className="text-[10px] text-amber-400 font-medium truncate max-w-[150px]">{statusText}</span>
+                </div>
+                <div className="flex flex-col gap-3">
+                  {[
+                    { key: 'ffmpeg_init', label: '1. Load Audio Processor', desc: 'Prepares local processor' },
+                    { key: 'extracting', label: '2. Extract Selected Segment', desc: 'Isolates target media slice' },
+                    { key: 'denoising', label: '3. Apply AI Audio Filters', desc: 'Removes background ambient noise' },
+                    { key: 'encoding', label: '4. Compile MP3 Format', desc: 'Finalizes and compresses audio file' }
+                  ].map((step, idx) => {
+                    const isDone = 
+                      currentStep === 'done' || 
+                      (currentStep === 'encoding' && idx < 3) ||
+                      (currentStep === 'denoising' && idx < 2) ||
+                      (currentStep === 'extracting' && idx < 1);
+                    const isActive = currentStep === step.key;
+                    const isFailed = currentStep === 'error';
+                    
+                    return (
+                      <div key={step.key} className="flex items-start gap-3">
+                        <div className="flex flex-col items-center">
+                          <div className={`w-4 h-4 rounded-full flex items-center justify-center border text-[9px] font-bold ${
+                            isDone 
+                              ? 'bg-emerald-500 border-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
+                              : isActive
+                                ? 'bg-amber-500/20 border-amber-400 text-amber-400 animate-pulse'
+                                : isFailed && currentStep === step.key
+                                  ? 'bg-red-500/20 border-red-500 text-red-400'
+                                  : 'bg-zinc-900 border-zinc-800 text-zinc-500'
+                          }`}>
+                            {isDone ? '✓' : idx + 1}
+                          </div>
+                          {idx < 3 && <div className={`w-[1px] h-3.5 mt-1 ${isDone ? 'bg-emerald-500' : 'bg-zinc-800'}`} />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className={`text-xs font-bold leading-none ${isDone ? 'text-zinc-300' : isActive ? 'text-amber-400' : 'text-zinc-500'}`}>
+                            {step.label}
+                          </p>
+                          <p className="text-[10px] text-zinc-500 leading-normal mt-0.5">{step.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Results Card */}
+          {outputUrl && (
+            <section className="bg-zinc-900/40 backdrop-blur-xl border border-emerald-500/20 rounded-2xl p-6 shadow-xl flex flex-col gap-5 bg-gradient-to-br from-emerald-500/5 to-zinc-900/40">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="bg-emerald-500/20 p-2 rounded-xl">
+                    <CheckCircle className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold tracking-tight text-zinc-100">Cleaned Audio</h2>
+                    <p className="text-[10px] text-zinc-500">Duration: {cleanedDuration && `${Math.round(cleanedDuration)} seconds`}</p>
+                  </div>
                 </div>
                 <a
                   href={outputUrl}
                   download={`cleaned-${file?.name.replace('.mp4', '') || 'audio'}.mp3`}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold px-4 py-2 rounded text-xs transition"
+                  className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition active:scale-[0.97]"
                 >
+                  <Download className="w-3.5 h-3.5" />
                   Download MP3
                 </a>
               </div>
-              <audio 
-                src={outputUrl} 
-                controls 
-                className="w-full bg-zinc-900 text-zinc-100 rounded-lg"
-              />
-            </div>
-          </section>
-        )}
 
-        {/* Logs Console */}
-        <section className="bg-zinc-900 border border-zinc-800 rounded-xl p-6 flex flex-col gap-4 flex-1">
-          <h2 className="text-lg font-medium text-zinc-200">System Logs</h2>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-4 font-mono text-xs text-zinc-400 h-64 overflow-y-auto flex flex-col gap-1 select-all font-semibold">
-            {logs.length === 0 ? (
-              <span className="text-zinc-600">No logs yet. Select a file and process it to see pipeline steps...</span>
-            ) : (
-              logs.map((log, idx) => (
-                <div key={idx} className="whitespace-pre-wrap">
-                  {log}
+              <div className="bg-zinc-950/80 border border-zinc-850 p-4 rounded-xl flex flex-col gap-4">
+                <div className="flex items-center justify-between text-xs text-zinc-400">
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <Music className="w-3.5 h-3.5 text-emerald-400" />
+                    Audio Output
+                  </div>
                 </div>
-              ))
-            )}
-          </div>
-        </section>
+
+                <audio 
+                  ref={cleanAudioRef}
+                  src={outputUrl} 
+                  controls 
+                  className="w-full text-zinc-100 bg-zinc-900/60 rounded-xl"
+                />
+
+                {/* Animated wave */}
+                <div className="flex items-center justify-center gap-1 h-8 mt-1 border-t border-zinc-900/60 pt-3">
+                  {Array.from({ length: 24 }).map((_, i) => {
+                    const animationDelay = `${(i * 0.08).toFixed(2)}s`;
+                    const animationDuration = `${(0.4 + Math.random() * 0.6).toFixed(2)}s`;
+                    return (
+                      <div 
+                        key={i} 
+                        className={`w-1 bg-emerald-500 rounded-full transition-all ${
+                          isPlayingCleaned ? 'h-full animate-bounce' : 'h-1.5'
+                        }`} 
+                        style={{
+                          animationDelay,
+                          animationDuration,
+                          opacity: isPlayingCleaned ? 0.8 : 0.2
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+        </div>
+        
       </main>
 
-      <footer className="border-t border-zinc-800 p-6 text-center text-xs text-zinc-600">
-        <p>© 2026 ClearMic. Running entirely inside your browser sandbox.</p>
+      {/* Footer */}
+      <footer className="border-t border-zinc-900 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+          <p>© 2026 ClearMic. Processed securely offline.</p>
+        </div>
       </footer>
     </div>
   );

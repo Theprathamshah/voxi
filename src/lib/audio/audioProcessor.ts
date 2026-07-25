@@ -1,5 +1,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
+import createRNNWasmModuleSync from './rnnoise/rnnoise-sync';
+import RnnoiseProcessor from './rnnoise/RnnoiseProcessor';
 
 let ffmpegInstance: FFmpeg | null = null;
 let rnnoiseInstance: any = null;
@@ -16,13 +18,13 @@ export async function initFFmpeg(onLog?: (message: string) => void): Promise<FFm
   const ffmpeg = new FFmpeg();
 
   ffmpeg.on('log', ({ message }) => {
-    if (onLog) onLog(`[FFmpeg] ${message}`);
-    console.log(`[FFmpeg] ${message}`);
+    // Only console.log for debugging, do not propagate raw shell commands to user interface
+    console.log(`[Engine Log] ${message}`);
   });
 
   ffmpeg.on('progress', ({ progress }) => {
-    if (onLog) onLog(`[FFmpeg Progress] ${Math.round(progress * 100)}%`);
-    console.log(`[FFmpeg Progress] ${progress}`);
+    if (onLog) onLog(`Isolating audio track... ${Math.round(progress * 100)}%`);
+    console.log(`[Engine Progress] ${progress}`);
   });
 
   const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
@@ -38,7 +40,6 @@ export async function initFFmpeg(onLog?: (message: string) => void): Promise<FFm
 
 /**
  * Initializes and returns the RNNoise processor.
- * Performs dynamic imports to prevent Server-Side Rendering (SSR) issues in Next.js.
  */
 export async function initRnnoise(): Promise<any> {
   if (rnnoiseInstance) {
@@ -46,16 +47,8 @@ export async function initRnnoise(): Promise<any> {
   }
 
   if (typeof window === 'undefined') {
-    throw new Error('RNNoise can only be initialized in the browser.');
+    throw new Error('Audio processor can only be initialized in the browser.');
   }
-
-  // Dynamically import to ensure modules are only loaded in the client browser
-  const { default: createRNNWasmModuleSync } = await import(
-    './rnnoise/rnnoise-sync'
-  );
-  const { default: RnnoiseProcessor } = await import(
-    './rnnoise/RnnoiseProcessor'
-  );
 
   // createRNNWasmModuleSync loads and compiles the WASM binary synchronously
   // using an inlined Base64 string.
@@ -116,24 +109,32 @@ function writeString(view: DataView, offset: number, string: string) {
  */
 export function destroyRnnoise() {
   if (rnnoiseInstance) {
-    console.log('[RNNoise] Destroying RNNoise WASM processor and releasing memory buffers...');
+    console.log('[Processor] Releasing core memory buffers...');
     rnnoiseInstance.destroy();
     rnnoiseInstance = null;
   }
 }
 
+export interface PipelineOptions {
+  startTime: number;
+  endTime: number;
+  denoise: boolean;
+  bitrate: '128k' | '192k' | '320k';
+}
+
 /**
  * Runs the full end-to-end audio processing pipeline:
- * 1. Initializes FFmpeg.wasm and RNNoise WASM engines.
- * 2. Extracts mono PCM audio from video at the rate required by RNNoise.
- * 3. Decodes the extracted audio via Web Audio API.
- * 4. Runs RNNoise frame-by-frame (with WebAssembly memory recycling).
- * 5. Re-encodes the clean PCM frames to WAV.
- * 6. Converts the WAV to MP3 format using FFmpeg.wasm.
+ * 1. Initializes media engines.
+ * 2. Extracts mono audio from video slice [startTime, endTime].
+ * 3. Decodes the extracted audio.
+ * 4. Option: Runs audio cleanup filter.
+ * 5. Re-encodes the clean frames to WAV.
+ * 6. Converts the WAV to MP3 format with user-selected quality.
  * 7. Returns a local play-back Blob URL.
  */
 export async function processVideoPipeline(
   videoFile: File,
+  options: PipelineOptions,
   onStatus: (message: string) => void
 ): Promise<{ mp3Url: string; duration: number }> {
   let audioCtx: AudioContext | null = null;
@@ -143,26 +144,32 @@ export async function processVideoPipeline(
   const cleanWavName = 'cleaned.wav';
   const outputMp3Name = 'output.mp3';
 
+  const { startTime, endTime, denoise, bitrate } = options;
+
   try {
-    onStatus('Initializing FFmpeg.wasm engine...');
+    onStatus('Initializing processing engine...');
     const ffmpeg = await initFFmpeg(onStatus);
 
-    onStatus('Initializing RNNoise WASM suppressor...');
-    const rnnoise = await initRnnoise();
-    const expectedSampleRate = rnnoise.getRequiredPCMFrequency(); // Typically 44100Hz for this build
+    let expectedSampleRate = 44100; // default fallback
+    let rnnoise: any = null;
 
-    onStatus('Reading video file buffer...');
+    if (denoise) {
+      onStatus('Loading AI enhancement model...');
+      rnnoise = await initRnnoise();
+      expectedSampleRate = rnnoise.getRequiredPCMFrequency(); // Typically 44100Hz for this build
+    }
+
+    onStatus('Reading video stream...');
     const fileData = new Uint8Array(await videoFile.arrayBuffer());
 
-    onStatus('Writing video file to virtual filesystem...');
+    onStatus('Loading video data into cache memory...');
     await ffmpeg.writeFile(inputFileName, fileData);
 
-    onStatus(`Extracting audio stream (mono PCM, ${expectedSampleRate}Hz)...`);
-    // -vn: omit video
-    // -acodec pcm_s16le: 16-bit little-endian PCM
-    // -ar: sets sample rate to match RNNoise requirement
-    // -ac 1: mono channel
+    onStatus(`Extracting audio segment from ${startTime}s to ${endTime}s...`);
+    // -ss [start] -to [end] trims the video during audio extraction
     await ffmpeg.exec([
+      '-ss', startTime.toString(),
+      '-to', endTime.toString(),
       '-i', inputFileName,
       '-vn',
       '-acodec', 'pcm_s16le',
@@ -171,10 +178,10 @@ export async function processVideoPipeline(
       extWavName
     ]);
 
-    onStatus('Reading extracted WAV from virtual filesystem...');
+    onStatus('Decompressing audio track...');
     const extractedWavData = (await ffmpeg.readFile(extWavName)) as Uint8Array;
 
-    onStatus('Decoding audio track using Web Audio API...');
+    onStatus('Decoding audio buffer...');
     audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
     
     // decodeAudioData consumes the buffer, slice it to keep the original safe
@@ -182,70 +189,77 @@ export async function processVideoPipeline(
     const channelData = decodedBuffer.getChannelData(0);
     const duration = decodedBuffer.duration;
 
-    onStatus(`Denoising ${Math.round(duration)}s of audio via RNNoise WASM...`);
-    const sampleLength = rnnoise.getSampleLength(); // 480
-    const cleanedSamples = new Float32Array(channelData.length);
+    let finalSamples = channelData;
 
-    let lastProgressTime = Date.now();
-    for (let i = 0; i < channelData.length; i += sampleLength) {
-      const chunk = channelData.subarray(i, i + sampleLength);
-      
-      // Ensure we always feed exactly 480 samples to RNNoise (pad with zeros if needed)
-      let paddedChunk = chunk;
-      if (chunk.length < sampleLength) {
-        paddedChunk = new Float32Array(sampleLength);
-        paddedChunk.set(chunk);
+    if (denoise && rnnoise) {
+      onStatus(`Applying voice isolation filters...`);
+      const sampleLength = rnnoise.getSampleLength(); // 480
+      const cleanedSamples = new Float32Array(channelData.length);
+
+      let lastProgressTime = Date.now();
+      for (let i = 0; i < channelData.length; i += sampleLength) {
+        const chunk = channelData.subarray(i, i + sampleLength);
+        
+        // Ensure we always feed exactly 480 samples to RNNoise (pad with zeros if needed)
+        let paddedChunk = chunk;
+        if (chunk.length < sampleLength) {
+          paddedChunk = new Float32Array(sampleLength);
+          paddedChunk.set(chunk);
+        }
+
+        // processAudioFrame works in-place on the WASM memory buffer,
+        // modifying the Float32Array values directly.
+        rnnoise.processAudioFrame(paddedChunk, true);
+
+        // Copy back the denoised output
+        cleanedSamples.set(paddedChunk.subarray(0, chunk.length), i);
+
+        // Throttled logging to prevent UI stutter
+        if (Date.now() - lastProgressTime > 800) {
+          const percent = Math.round((i / channelData.length) * 100);
+          onStatus(`Enhancing speech clarity... ${percent}%`);
+          lastProgressTime = Date.now();
+        }
       }
-
-      // rnnoise processAudioFrame works in-place on the WASM memory buffer,
-      // modifying the Float32Array values directly.
-      rnnoise.processAudioFrame(paddedChunk, true);
-
-      // Copy back the denoised output
-      cleanedSamples.set(paddedChunk.subarray(0, chunk.length), i);
-
-      // Throttled logging to prevent UI stutter
-      if (Date.now() - lastProgressTime > 800) {
-        const percent = Math.round((i / channelData.length) * 100);
-        onStatus(`Denoising progress: ${percent}%`);
-        lastProgressTime = Date.now();
-      }
+      onStatus('Background noise suppression finished.');
+      finalSamples = cleanedSamples;
+    } else {
+      onStatus('Voice isolation disabled. Passing unprocessed audio...');
     }
-    onStatus('Denoising process complete.');
 
-    onStatus('Encoding cleaned PCM buffer to WAV file structure...');
-    const cleanWavBuffer = encodeWav(cleanedSamples, expectedSampleRate);
+    onStatus('Rendering clean audio structure...');
+    const cleanWavBuffer = encodeWav(finalSamples, expectedSampleRate);
 
-    onStatus('Writing cleaned WAV to virtual filesystem...');
+    onStatus('Finalizing audio compile...');
     await ffmpeg.writeFile(cleanWavName, new Uint8Array(cleanWavBuffer));
 
-    onStatus('Encoding cleaned audio to MP3 using FFmpeg (128kbps)...');
+    onStatus(`Exporting file to MP3 (${bitrate === '128k' ? 'standard' : bitrate === '192k' ? 'high' : 'ultra'})...`);
     await ffmpeg.exec([
       '-i', cleanWavName,
       '-codec:a', 'libmp3lame',
-      '-b:a', '128k',
+      '-b:a', bitrate,
       outputMp3Name
     ]);
 
-    onStatus('Reading final MP3 track...');
+    onStatus('Generating output stream...');
     const mp3Data = (await ffmpeg.readFile(outputMp3Name)) as Uint8Array;
     
-    onStatus('Creating playback URL...');
+    onStatus('Building download link...');
     const mp3Blob = new Blob([mp3Data as any], { type: 'audio/mp3' });
     const mp3Url = URL.createObjectURL(mp3Blob);
 
     // Clean up temporary files on virtual FS to free browser/WASM memory
-    onStatus('Cleaning up virtual files...');
+    onStatus('Clearing temporary buffers...');
     try {
       await ffmpeg.deleteFile(inputFileName);
       await ffmpeg.deleteFile(extWavName);
       await ffmpeg.deleteFile(cleanWavName);
       await ffmpeg.deleteFile(outputMp3Name);
     } catch (e) {
-      console.warn('Virtual FS file cleanup warning:', e);
+      console.warn('Cache clear warning:', e);
     }
 
-    onStatus('Processing finished successfully.');
+    onStatus('Clean audio export completed successfully.');
     return { mp3Url, duration };
 
   } catch (error: any) {
