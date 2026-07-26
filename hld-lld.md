@@ -1,5 +1,5 @@
 
-# ClearMic: Audio Extraction & Noise Reduction SaaS
+# Voxi: Audio Extraction & Noise Reduction SaaS
 
 ## Architecture Design Document (HLD & LLD)
 

@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ClearMic - Voice Isolation & Background Noise Suppression",
+  title: "Voxi - Voice Isolation & Background Noise Suppression",
   description: "Extract audio from video files and remove background noise entirely in your browser with AI-powered voice isolation.",
 };
 

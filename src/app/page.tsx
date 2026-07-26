@@ -523,12 +523,12 @@ export default function Home() {
 
     // Hard WASM stability bounds
     if (fileSizeMB > 250) {
-      alert("ClearMic supports files up to 250MB to ensure browser stability (WASM safety limit).");
+      alert("Voxi supports files up to 250MB to ensure browser stability (WASM safety limit).");
       return;
     }
 
     if (trimDuration > 600) {
-      alert("ClearMic supports trimmed ranges up to 10 minutes (600 seconds) long.");
+      alert("Voxi supports trimmed ranges up to 10 minutes (600 seconds) long.");
       return;
     }
 
@@ -689,7 +689,7 @@ export default function Home() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xl font-black tracking-tight bg-gradient-to-r from-emerald-400 to-teal-200 bg-clip-text text-transparent">
-                  ClearMic
+                  Voxi
                 </span>
                 <span className={`text-[10px] border px-2 py-0.5 rounded-full font-bold transition-all duration-300 ${
                   isPro 
@@ -1198,7 +1198,7 @@ export default function Home() {
       {/* Footer */}
       <footer className="border-t border-zinc-800 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10 mt-auto">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p>© 2026 ClearMic. Processed securely offline.</p>
+          <p>© 2026 Voxi. Processed securely offline.</p>
         </div>
       </footer>
 
@@ -1338,7 +1338,7 @@ export default function Home() {
                 <Lock className="w-6 h-6 text-emerald-400" />
               </div>
               <h3 className="text-lg font-black tracking-tight text-zinc-100 mt-2">
-                Upgrade to ClearMic PRO
+                Upgrade to Voxi PRO
               </h3>
               <p className="text-xs text-zinc-400 max-w-sm mx-auto">
                 You are trying to process a video that exceeds the <span className="font-bold text-amber-400">{FREE_LIMIT_SECONDS} second free limit</span>. Upgrade to unlock full access.

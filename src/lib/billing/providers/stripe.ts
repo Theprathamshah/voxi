@@ -24,7 +24,7 @@ export class StripeBillingProvider implements BillingProvider {
           price_data: {
             currency: 'usd',
             product_data: {
-              name: 'ClearMic Pro Plan',
+              name: 'Voxi Pro Plan',
               description: 'Unlimited offline local voice isolation & audio extraction (MP3 / WAV)',
             },
             unit_amount: 900, // $9.00
