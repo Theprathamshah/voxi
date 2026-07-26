@@ -96,6 +96,7 @@ export default function Home() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cleanAudioRef = useRef<HTMLAudioElement | null>(null);
+  const notifiedProRef = useRef<string | null>(null);
 
   // Load Theme Preference on Mount
   useEffect(() => {
@@ -189,13 +190,19 @@ export default function Home() {
           });
           if (data.plan === 'pro') {
             setNotification(null);
+            // Already pro, mark as notified so we don't flash on mount
+            notifiedProRef.current = user.id;
+          } else {
+            notifiedProRef.current = null;
           }
         } else {
           setSubscription({ plan_type: 'free', exports_today: 0 });
+          notifiedProRef.current = null;
         }
       } catch (err) {
         console.error('Fetch subscription error:', err);
         setSubscription({ plan_type: 'free', exports_today: 0 });
+        notifiedProRef.current = null;
       }
     };
 
@@ -216,14 +223,22 @@ export default function Home() {
           console.log('Real-time subscription update received:', payload.new);
           const newSub = payload.new as SubscriptionData;
           setSubscription(newSub);
+          
           if (newSub.plan_type === 'pro') {
-            setNotification({
-              type: 'success',
-              message: '🎉 Congratulations! Your account has been upgraded to PRO!'
-            });
-            setShowPaywallModal(false);
-            // Hide notification after 5 seconds
-            setTimeout(() => setNotification(null), 5000);
+            // Only flash the congratulations notification if they were not already notified
+            if (notifiedProRef.current !== user.id) {
+              notifiedProRef.current = user.id;
+              setNotification({
+                type: 'success',
+                message: '🎉 Congratulations! Your account has been upgraded to PRO!'
+              });
+              setShowPaywallModal(false);
+              // Hide notification after 5 seconds
+              setTimeout(() => setNotification(null), 5000);
+            }
+          } else {
+            // Reset if downgraded
+            notifiedProRef.current = null;
           }
         }
       )
@@ -1002,8 +1017,12 @@ export default function Home() {
           {/* Action Trigger Card */}
           <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-5 justify-between">
             <div className="flex flex-col gap-1">
-              <h2 className="text-sm font-bold tracking-tight text-zinc-200">Process Audio</h2>
-              <p className="text-xs text-zinc-500">Run transcode and audio cleanup instantly</p>
+              <h2 className="text-sm font-bold tracking-tight text-zinc-200">
+                {outputFormat === 'video' ? 'Process Video' : 'Process Audio'}
+              </h2>
+              <p className="text-xs text-zinc-500">
+                {outputFormat === 'video' ? 'Run transcode and video muxing instantly' : 'Run transcode and audio cleanup instantly'}
+              </p>
             </div>
 
             <button
@@ -1025,7 +1044,7 @@ export default function Home() {
               ) : (
                 <>
                   <Play className="w-5 h-5 fill-current" />
-                  Clean & Export Audio
+                  Clean & Export {outputFormat === 'video' ? 'Video' : 'Audio'}
                   {file && (endTime - startTime) > FREE_LIMIT_SECONDS && !isPro && (
                     <span className="absolute top-2 right-2 bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded font-bold flex items-center gap-1">
                       <Lock className="w-2.5 h-2.5" /> PRO
@@ -1047,7 +1066,19 @@ export default function Home() {
                     { key: 'ffmpeg_init', label: '1. Load Audio Processor', desc: 'Prepares local processor' },
                     { key: 'extracting', label: '2. Extract Selected Segment', desc: 'Isolates target media slice' },
                     { key: 'denoising', label: '3. Apply AI Audio Filters', desc: 'Removes background ambient noise' },
-                    { key: 'encoding', label: '4. Compile MP3 Format', desc: 'Finalizes and compresses audio file' }
+                    { 
+                      key: 'encoding', 
+                      label: outputFormat === 'video' 
+                        ? '4. Mux Cleaned Audio to Video' 
+                        : bitrate === 'wav' 
+                          ? '4. Compile Lossless WAV' 
+                          : '4. Compile MP3 Format', 
+                      desc: outputFormat === 'video'
+                        ? 'Combines isolated audio back with video track'
+                        : bitrate === 'wav'
+                          ? 'Finalizes and saves uncompressed audio file'
+                          : 'Finalizes and compresses audio file'
+                    }
                   ].map((step, idx) => {
                     const isDone = 
                       currentStep === 'done' || 

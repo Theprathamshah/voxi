@@ -98,13 +98,18 @@ class MockSupabaseClient {
       const user = { id: userId, email };
       localStorage.setItem('voxi_mock_user', JSON.stringify(user));
       
-      // Check/create mock subscription
+      // Check/create mock subscription without overriding premium status
       try {
-        await fetch('/api/mock-db', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, plan_type: 'free' })
-        });
+        const checkRes = await fetch(`/api/mock-db?userId=${userId}`);
+        const existing = await checkRes.json();
+        
+        if (!checkRes.ok || existing.error || existing.plan_type !== 'pro') {
+          await fetch('/api/mock-db', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, plan_type: 'pro' })
+          });
+        }
       } catch (err) {
         console.error('Mock DB check/create failed:', err);
       }
