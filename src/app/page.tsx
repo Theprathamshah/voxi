@@ -37,6 +37,8 @@ type SubscriptionData = {
   stripe_customer_id?: string | null;
   stripe_subscription_id?: string | null;
   credits_used?: number;
+  exports_today?: number;
+  last_export_date?: string;
 };
 
 const FREE_LIMIT_SECONDS = 60;
@@ -147,24 +149,22 @@ export default function Home() {
 
     const fetchSubscription = async () => {
       try {
-        const { data, error } = await supabase
-          .from('subscriptions')
-          .select('*')
-          .single();
-
-        if (error) {
-          console.warn('Subscription entry not found or error. Defaulting to free.', error);
-          setSubscription({ plan_type: 'free' });
-        } else {
-          setSubscription(data);
-          // If the user was upgraded to Pro, remove the success notification
-          if (data.plan_type === 'pro') {
+        const res = await fetch(`/api/usage?userId=${user.id}`);
+        if (res.ok) {
+          const data = await res.json();
+          setSubscription({
+            plan_type: data.plan,
+            exports_today: data.exportsToday,
+          });
+          if (data.plan === 'pro') {
             setNotification(null);
           }
+        } else {
+          setSubscription({ plan_type: 'free', exports_today: 0 });
         }
       } catch (err) {
         console.error('Fetch subscription error:', err);
-        setSubscription({ plan_type: 'free' });
+        setSubscription({ plan_type: 'free', exports_today: 0 });
       }
     };
 
@@ -333,11 +333,83 @@ export default function Home() {
     }
   };
 
+  const triggerFileDownload = () => {
+    if (!outputUrl || !file) return;
+    const a = document.createElement('a');
+    a.href = outputUrl;
+    a.download = `cleaned-${file.name.replace('.mp4', '') || 'audio'}.mp3`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+
+    posthog.capture('cleaned_audio_downloaded', {
+      duration_seconds: cleanedDuration ? Number(cleanedDuration.toFixed(2)) : null,
+      denoise_enabled: denoise,
+      bitrate: bitrate
+    });
+  };
+
+  const handleDownload = async (e: React.MouseEvent) => {
+    e.preventDefault();
+
+    if (!user) {
+      setAuthMessage("Audio cleaned successfully! Create a free account to download your file and get 3 free exports every day.");
+      setAuthMode('signup');
+      setShowAuthModal(true);
+      return;
+    }
+
+    const isPro = subscription?.plan_type === 'pro';
+    if (isPro) {
+      triggerFileDownload();
+      return;
+    }
+
+    // Free user usage tracking
+    setProcessing(true);
+    try {
+      const res = await fetch('/api/usage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id })
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        triggerFileDownload();
+        // Fetch updated subscription status to refresh the remaining exports badge in header
+        const usageRes = await fetch(`/api/usage?userId=${user.id}`);
+        if (usageRes.ok) {
+          const usageData = await usageRes.json();
+          setSubscription({
+            plan_type: usageData.plan,
+            exports_today: usageData.exportsToday,
+          });
+        }
+      } else if (data.error === 'limit_reached') {
+        setShowPaywallModal(true);
+      } else {
+        alert(data.error || 'Failed to verify usage limits.');
+      }
+    } catch (err: any) {
+      console.error(err);
+      alert(err?.message || 'Error tracking usage.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const selectedFile = e.target.files[0];
       if (selectedFile.type !== 'video/mp4' && !selectedFile.name.endsWith('.mp4')) {
         alert('Please select an MP4 video file.');
+        return;
+      }
+
+      const fileSizeMB = selectedFile.size / (1024 * 1024);
+      if (fileSizeMB > 250) {
+        alert('File size exceeds the maximum stability limit of 250MB. Please upload a smaller video.');
         return;
       }
 
@@ -397,18 +469,24 @@ export default function Home() {
   const startPipeline = async () => {
     if (!file) return;
 
-    // Check Free limit check
     const trimDuration = endTime - startTime;
     const isPro = subscription?.plan_type === 'pro';
+    const fileSizeMB = file.size / (1024 * 1024);
 
-    if (trimDuration > FREE_LIMIT_SECONDS && !isPro) {
-      if (!user) {
-        setAuthMessage("To process media files longer than 60 seconds, please log in or sign up.");
-        setAuthMode('login');
-        setShowAuthModal(true);
-      } else {
-        setShowPaywallModal(true);
-      }
+    // Hard WASM stability bounds
+    if (fileSizeMB > 250) {
+      alert("ClearMic supports files up to 250MB to ensure browser stability (WASM safety limit).");
+      return;
+    }
+
+    if (trimDuration > 600) {
+      alert("ClearMic supports trimmed ranges up to 10 minutes (600 seconds) long.");
+      return;
+    }
+
+    // Free tier bounds check (Requires Premium)
+    if ((trimDuration > 60 || fileSizeMB > 100) && !isPro) {
+      setShowPaywallModal(true);
       return;
     }
 
@@ -581,6 +659,11 @@ export default function Home() {
                   <span className="text-xs text-zinc-300 font-medium max-w-[150px] truncate">{user.email}</span>
                   <span className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">
                     Plan: <span className={isPro ? 'text-emerald-400' : 'text-zinc-400'}>{isPro ? 'Pro' : 'Free'}</span>
+                    {!isPro && subscription && (
+                      <span className="text-zinc-400 ml-1.5 font-semibold normal-case">
+                        ({Math.max(0, 3 - ((subscription as any).exports_today || 0))} left today)
+                      </span>
+                    )}
                   </span>
                 </div>
                 {!isPro && (
@@ -779,20 +862,30 @@ export default function Home() {
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-semibold text-zinc-400 font-medium">Output Quality</span>
                 <div className="flex items-center gap-2 mt-1.5">
-                  {(['128k', '192k', '320k'] as const).map((rate) => (
-                    <button
-                      key={rate}
-                      onClick={() => setBitrate(rate)}
-                      disabled={processing}
-                      className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition ${
-                        bitrate === rate 
-                          ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
-                          : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
-                      }`}
-                    >
-                      {rate === '128k' ? 'Standard' : rate === '192k' ? 'High' : 'Ultra'}
-                    </button>
-                  ))}
+                  {(['128k', '192k', '320k'] as const).map((rate) => {
+                    const isLocked = !isPro && rate !== '128k';
+                    return (
+                      <button
+                        key={rate}
+                        onClick={() => {
+                          if (isLocked) {
+                            setShowPaywallModal(true);
+                          } else {
+                            setBitrate(rate);
+                          }
+                        }}
+                        disabled={processing}
+                        className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-1 ${
+                          bitrate === rate 
+                            ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
+                            : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                        }`}
+                      >
+                        <span>{rate === '128k' ? 'Standard' : rate === '192k' ? 'High' : 'Ultra'}</span>
+                        {isLocked && <Lock className="w-3 h-3 text-amber-500 flex-shrink-0" />}
+                      </button>
+                    );
+                  })}
                 </div>
                 <p className="text-[10px] text-zinc-500 leading-normal mt-1">
                   Higher settings produce clearer outputs with slightly larger file sizes.
@@ -908,21 +1001,13 @@ export default function Home() {
                     <p className="text-[10px] text-zinc-500">Duration: {cleanedDuration && `${Math.round(cleanedDuration)} seconds`}</p>
                   </div>
                 </div>
-                <a
-                  href={outputUrl}
-                  download={`cleaned-${file?.name.replace('.mp4', '') || 'audio'}.mp3`}
-                  onClick={() => {
-                    posthog.capture('cleaned_audio_downloaded', {
-                      duration_seconds: cleanedDuration ? Number(cleanedDuration.toFixed(2)) : null,
-                      denoise_enabled: denoise,
-                      bitrate: bitrate
-                    });
-                  }}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition active:scale-[0.97]"
+                <button
+                  onClick={handleDownload}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition active:scale-[0.97] cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download MP3
-                </a>
+                </button>
               </div>
 
               <div className="bg-zinc-950/80 border border-zinc-850 p-4 rounded-xl flex flex-col gap-4">

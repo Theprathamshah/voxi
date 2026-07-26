@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS public.subscriptions (
   stripe_subscription_id TEXT,
   plan_type TEXT DEFAULT 'free' CHECK (plan_type IN ('free', 'pro')),
   credits_used INTEGER DEFAULT 0,
+  exports_today INTEGER DEFAULT 0,
+  last_export_date DATE DEFAULT CURRENT_DATE,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 

@@ -14,5 +14,14 @@
     "stripe_subscription_id": "sub_test_kce9lsoz",
     "plan_type": "pro",
     "updated_at": "2026-07-26T08:56:23.976Z"
+  },
+  "mock_user_xyz": {
+    "user_id": "mock_user_xyz",
+    "plan_type": "pro",
+    "exports_today": 3,
+    "last_export_date": "2026-07-26",
+    "stripe_customer_id": "cus_test_f0eqfkwv",
+    "stripe_subscription_id": "sub_test_rbvu6qf4",
+    "updated_at": "2026-07-26T09:50:37.445Z"
   }
 }

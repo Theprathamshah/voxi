@@ -41,6 +41,8 @@ export async function GET(request: Request) {
     stripe_subscription_id: null,
     plan_type: 'free',
     credits_used: 0,
+    exports_today: 0,
+    last_export_date: new Date().toISOString().split('T')[0],
   };
 
   return NextResponse.json(subscription);
@@ -63,6 +65,8 @@ export async function POST(request: Request) {
         stripe_subscription_id: null,
         plan_type: 'free',
         credits_used: 0,
+        exports_today: 0,
+        last_export_date: new Date().toISOString().split('T')[0],
       }),
       ...updateData,
       updated_at: new Date().toISOString(),
