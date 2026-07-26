@@ -300,7 +300,7 @@ export default function Home() {
     setCheckoutError(null);
 
     try {
-      const res = await fetch('/api/stripe/checkout', {
+      const res = await fetch('/api/billing/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

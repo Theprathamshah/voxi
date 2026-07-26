@@ -44,17 +44,17 @@ const payloadString = JSON.stringify(mockPayload);
 const options = {
   hostname: 'localhost',
   port: parseInt(port),
-  path: '/api/stripe-webhook',
+  path: '/api/billing/webhook',
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(payloadString),
     'stripe-signature': 't=12345,v1=mock_signature', // dummy signature signature format
-    'x-bypass-signature': 'true' // tells development webhook receiver to bypass Stripe signature verification
+    'x-bypass-signature': 'true' // tells development webhook receiver to bypass signature verification
   }
 };
 
-console.log(`Sending mock checkout.session.completed webhook to http://localhost:${port}/api/stripe-webhook ...`);
+console.log(`Sending mock checkout.session.completed webhook to http://localhost:${port}/api/billing/webhook ...`);
 console.log(`Target Supabase User ID: \x1b[36m${userId}\x1b[0m`);
 
 const req = http.request(options, (res) => {
