@@ -28,7 +28,9 @@ import {
   ShieldCheck,
   AlertCircle,
   ArrowRight,
-  MessageSquare
+  MessageSquare,
+  Sun,
+  Moon
 } from 'lucide-react';
 
 type PipelineStep = 'idle' | 'ffmpeg_init' | 'extracting' | 'denoising' | 'encoding' | 'done' | 'error';
@@ -79,6 +81,9 @@ export default function Home() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
 
+  // Theme State
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+
   // Feedback State
   const [showFeedbackPopup, setShowFeedbackPopup] = useState<boolean>(false);
   const [feedbackType, setFeedbackType] = useState<'bug' | 'idea' | 'other'>('bug');
@@ -90,6 +95,31 @@ export default function Home() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cleanAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Load Theme Preference on Mount
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') as 'light' | 'dark' | null;
+    const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const initialTheme = savedTheme || (systemPrefersDark ? 'dark' : 'light');
+    
+    setTheme(initialTheme);
+    if (initialTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    localStorage.setItem('theme', nextTheme);
+    if (nextTheme === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+  };
 
   // Clean up memory allocations on unmount
   useEffect(() => {
@@ -629,7 +659,7 @@ export default function Home() {
       )}
 
       {/* Header */}
-      <header className="relative z-10 border-b border-zinc-900 bg-zinc-950/60 backdrop-blur-md p-5 px-6">
+      <header className="relative z-10 border-b border-zinc-800 bg-zinc-950/60 backdrop-blur-md p-5 px-6">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="bg-gradient-to-tr from-emerald-500 to-teal-400 text-zinc-950 p-2 rounded-xl shadow-lg shadow-emerald-500/20 font-black tracking-tight">
@@ -653,6 +683,17 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-4">
+            <button
+              onClick={toggleTheme}
+              className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850 rounded-xl transition border border-zinc-800 flex items-center justify-center cursor-pointer"
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-500" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-450" />
+              )}
+            </button>
             {user ? (
               <div className="flex items-center gap-3">
                 <div className="hidden sm:flex flex-col items-end">
@@ -1054,7 +1095,7 @@ export default function Home() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-zinc-900 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10 mt-auto">
+      <footer className="border-t border-zinc-800 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10 mt-auto">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>© 2026 ClearMic. Processed securely offline.</p>
         </div>
@@ -1251,7 +1292,7 @@ export default function Home() {
                 )}
               </button>
 
-              <div className="bg-zinc-950/40 border border-zinc-900 rounded-lg p-3 text-[10px] text-zinc-500 text-center leading-normal">
+              <div className="bg-zinc-950/40 border border-zinc-800 rounded-lg p-3 text-[10px] text-zinc-500 text-center leading-normal">
                 🔒 Safe & secure payments via Stripe checkout. For Stripe test mode, you can use credit card number <span className="font-mono text-zinc-400 font-bold select-all">4242 4242 4242 4242</span>.
               </div>
             </div>

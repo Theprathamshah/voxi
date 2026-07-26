@@ -1,26 +1,54 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --zinc-950: #f9fafb; /* App background (light gray) */
+  --zinc-900: #ffffff; /* Card background (pure white) */
+  --zinc-850: #f3f4f6; /* Hover / nested card background */
+  --zinc-800: #e5e7eb; /* Border color (light gray border) */
+  --zinc-100: #111827; /* Principal text (very dark gray) */
+  --zinc-200: #1f2937; /* Secondary text */
+  --zinc-300: #374151; /* Tertiary text */
+  --zinc-400: #4b5563; /* Muted text */
+  --zinc-500: #6b7280; /* More muted text */
+  --zinc-600: #9ca3af; /* Even more muted text */
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+.dark {
+  --zinc-950: #0a0a0a; /* App background (dark black) */
+  --zinc-900: #121214; /* Card background (zinc 900) */
+  --zinc-850: #1e1e24; /* Hover / nested card background */
+  --zinc-800: #27272a; /* Border color (zinc 800) */
+  --zinc-100: #ededed; /* Principal text (light gray) */
+  --zinc-200: #d4d4d8; /* Secondary text */
+  --zinc-300: #a1a1aa; /* Tertiary text */
+  --zinc-400: #71717a; /* Muted text */
+  --zinc-500: #52525b; /* More muted text */
+  --zinc-600: #3f3f46; /* Even more muted text */
+}
+
+@theme {
+  --color-zinc-950: var(--zinc-950);
+  --color-zinc-900: var(--zinc-900);
+  --color-zinc-850: var(--zinc-850);
+  --color-zinc-800: var(--zinc-800);
+  --color-zinc-100: var(--zinc-100);
+  --color-zinc-200: var(--zinc-200);
+  --color-zinc-300: var(--zinc-300);
+  --color-zinc-400: var(--zinc-400);
+  --color-zinc-500: var(--zinc-500);
+  --color-zinc-600: var(--zinc-600);
+  
+  --color-background: var(--zinc-950);
+  --color-foreground: var(--zinc-100);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--zinc-950);
+  color: var(--zinc-100);
   font-family: Arial, Helvetica, sans-serif;
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease;
 }
