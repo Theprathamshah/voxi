@@ -20,16 +20,18 @@ const realSupabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_anon_key'
 );
 
-const realSupabaseAdmin = createClient(
-  safeSupabaseUrl,
-  process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder_service_key',
-  {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  }
-);
+const realSupabaseAdmin = typeof window === 'undefined'
+  ? createClient(
+      safeSupabaseUrl,
+      process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder_service_key',
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      }
+    )
+  : null as any;
 
 // Define Mock client class for local testing and zero-setup trials
 class MockSupabaseClient {
@@ -172,6 +174,8 @@ class MockSupabaseClient {
     return {
       on: (type: string, filter: any, callback: any) => {
         let intervalId: any;
+        let lastDataStr = '';
+
         if (typeof window !== 'undefined') {
           const getUpdatedSub = async () => {
             const userStr = localStorage.getItem('voxi_mock_user');
@@ -181,7 +185,13 @@ class MockSupabaseClient {
                 const res = await fetch(`/api/mock-db?userId=${user.id}`);
                 if (res.ok) {
                   const data = await res.json();
-                  callback({ new: data });
+                  const dataStr = JSON.stringify(data);
+                  
+                  // Only trigger callback when database content actually changes
+                  if (dataStr !== lastDataStr) {
+                    lastDataStr = dataStr;
+                    callback({ new: data });
+                  }
                 }
               } catch (e) {
                 // ignore
