@@ -1,0 +1,10 @@
+[
+  {
+    "id": "feed_b77pvkd",
+    "user_id": "mock_user_123",
+    "email": "test-reporter@example.com",
+    "type": "bug",
+    "message": "The audio trimmer has a small layout shift on Safari",
+    "created_at": "2026-07-26T09:14:01.264Z"
+  }
+]

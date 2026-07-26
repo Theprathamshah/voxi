@@ -27,7 +27,8 @@ import {
   X,
   ShieldCheck,
   AlertCircle,
-  ArrowRight
+  ArrowRight,
+  MessageSquare
 } from 'lucide-react';
 
 type PipelineStep = 'idle' | 'ffmpeg_init' | 'extracting' | 'denoising' | 'encoding' | 'done' | 'error';
@@ -75,6 +76,15 @@ export default function Home() {
   const [checkoutLoading, setCheckoutLoading] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
+
+  // Feedback State
+  const [showFeedbackPopup, setShowFeedbackPopup] = useState<boolean>(false);
+  const [feedbackType, setFeedbackType] = useState<'bug' | 'idea' | 'other'>('bug');
+  const [feedbackEmail, setFeedbackEmail] = useState<string>('');
+  const [feedbackMessage, setFeedbackMessage] = useState<string>('');
+  const [feedbackLoading, setFeedbackLoading] = useState<boolean>(false);
+  const [feedbackSuccess, setFeedbackSuccess] = useState<boolean>(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cleanAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -127,7 +137,10 @@ export default function Home() {
 
   // Fetch subscription info when user changes
   useEffect(() => {
-    if (!user) {
+    if (user) {
+      setFeedbackEmail(user.email || '');
+    } else {
+      setFeedbackEmail('');
       setSubscription(null);
       return;
     }
@@ -278,6 +291,45 @@ export default function Home() {
       setCheckoutError(err.message || 'Failed to direct to Stripe checkout.');
     } finally {
       setCheckoutLoading(false);
+    }
+  };
+
+  const handleFeedbackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedbackLoading(true);
+    setFeedbackError(null);
+    setFeedbackSuccess(false);
+
+    try {
+      const res = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user?.id,
+          email: feedbackEmail,
+          type: feedbackType,
+          message: feedbackMessage,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        setFeedbackSuccess(true);
+        setFeedbackMessage('');
+        // Hide popup after 3 seconds
+        setTimeout(() => {
+          setShowFeedbackPopup(false);
+          setFeedbackSuccess(false);
+        }, 3000);
+      } else {
+        throw new Error(data.error || 'Failed to submit feedback');
+      }
+    } catch (err: any) {
+      setFeedbackError(err.message || 'Something went wrong');
+    } finally {
+      setFeedbackLoading(false);
     }
   };
 
@@ -1121,6 +1173,127 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      {/* ======================================================== */}
+      {/* FLOATING FEEDBACK POPUP */}
+      {/* ======================================================== */}
+      <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-3">
+        {showFeedbackPopup && (
+          <div className="w-80 bg-zinc-900/95 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl p-5 backdrop-blur-md flex flex-col gap-4 animate-in slide-in-from-bottom-5 duration-250 bg-gradient-to-b from-zinc-900 to-zinc-950">
+            <div className="flex items-center justify-between border-b border-zinc-850 pb-2">
+              <h4 className="text-xs font-bold text-zinc-100 flex items-center gap-1.5">
+                <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                Send Feedback
+              </h4>
+              <button 
+                onClick={() => {
+                  setShowFeedbackPopup(false);
+                  setFeedbackSuccess(false);
+                  setFeedbackError(null);
+                }}
+                className="text-zinc-500 hover:text-zinc-350 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {feedbackSuccess ? (
+              <div className="py-6 text-center flex flex-col items-center justify-center gap-2">
+                <CheckCircle className="w-10 h-10 text-emerald-400 animate-bounce" />
+                <p className="text-xs font-bold text-zinc-200">Thank you for your feedback!</p>
+                <p className="text-[10px] text-zinc-500">We appreciate your support.</p>
+              </div>
+            ) : (
+              <form onSubmit={handleFeedbackSubmit} className="flex flex-col gap-3">
+                {feedbackError && (
+                  <div className="p-2 bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg text-[10px] flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <span>{feedbackError}</span>
+                  </div>
+                )}
+
+                {/* Type Selection */}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Feedback Type</label>
+                  <div className="grid grid-cols-3 gap-1.5 mt-1">
+                    {(['bug', 'idea', 'other'] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setFeedbackType(t)}
+                        className={`py-1 rounded-lg border text-[10px] font-bold transition capitalize ${
+                          feedbackType === t 
+                            ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-400' 
+                            : 'border-zinc-800 hover:border-zinc-700 text-zinc-400'
+                        }`}
+                      >
+                        {t === 'bug' ? '🐛 Bug' : t === 'idea' ? '💡 Idea' : '💬 Other'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Email */}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Email Address</label>
+                  <input 
+                    type="email" 
+                    required 
+                    placeholder="you@example.com" 
+                    value={feedbackEmail}
+                    onChange={(e) => setFeedbackEmail(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-2 px-3 text-xs text-zinc-200 mt-1 focus:border-emerald-500 focus:outline-none transition"
+                  />
+                </div>
+
+                {/* Message */}
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Message</label>
+                  <textarea 
+                    required 
+                    rows={3}
+                    placeholder={feedbackType === 'bug' ? "What broke? Describe the error..." : "Your suggestions or thoughts..."}
+                    value={feedbackMessage}
+                    onChange={(e) => setFeedbackMessage(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-2 px-3 text-xs text-zinc-200 mt-1 focus:border-emerald-500 focus:outline-none transition resize-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={feedbackLoading}
+                  className="w-full bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 font-bold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 hover:opacity-95 transition active:scale-[0.98] mt-1"
+                >
+                  {feedbackLoading ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <>
+                      Send Message
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* Floating Button */}
+        <button
+          onClick={() => {
+            setShowFeedbackPopup(!showFeedbackPopup);
+            setFeedbackSuccess(false);
+            setFeedbackError(null);
+          }}
+          className={`flex items-center gap-2 px-4 py-3 rounded-full font-bold text-xs shadow-xl transition-all duration-300 active:scale-[0.95] group hover:-translate-y-0.5 border ${
+            showFeedbackPopup
+              ? 'bg-zinc-800 border-zinc-700 text-zinc-200'
+              : 'bg-zinc-900 hover:bg-zinc-850 border-zinc-800/80 text-emerald-400 hover:text-emerald-300'
+          }`}
+        >
+          <MessageSquare className="w-4 h-4 group-hover:scale-110 transition duration-200" />
+          <span>Feedback</span>
+        </button>
+      </div>
     </div>
   );
 }

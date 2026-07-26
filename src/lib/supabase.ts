@@ -1,8 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 
+const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const isValidUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://');
+const safeSupabaseUrl = isValidUrl ? rawUrl : 'https://placeholder.supabase.co';
+
 const isMockMode = 
-  !process.env.NEXT_PUBLIC_SUPABASE_URL || 
-  process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder') ||
+  !isValidUrl || 
+  rawUrl.includes('placeholder') ||
   !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY.includes('placeholder');
 
@@ -12,12 +16,12 @@ if (isMockMode && typeof window !== 'undefined') {
 
 // Keep the real clients initialized to prevent import crashes
 const realSupabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
+  safeSupabaseUrl,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_anon_key'
 );
 
 const realSupabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
+  safeSupabaseUrl,
   process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder_service_key',
   {
     auth: {
