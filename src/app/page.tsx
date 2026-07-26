@@ -103,6 +103,10 @@ export default function Home() {
   const startPipeline = async () => {
     if (!file) return;
 
+    if (typeof window !== 'undefined' && !window.crossOriginIsolated) {
+      alert("Notice: Cross-Origin Isolation is not active in this browser tab. If you are using Brave, please disable Brave Shields for this site (click the orange lion icon in the address bar and toggle it off) to allow offline audio processing, or make sure you are running on localhost with proper COOP/COEP headers.");
+    }
+
     setProcessing(true);
     setOutputUrl(null);
     setCleanedDuration(null);

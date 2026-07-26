@@ -1,28 +1,95 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { toBlobURL } from '@ffmpeg/util';
 import createRNNWasmModuleSync from './rnnoise/rnnoise-sync';
 import RnnoiseProcessor from './rnnoise/RnnoiseProcessor';
 
-let ffmpegInstance: FFmpeg | null = null;
+let ffmpegInstance: any = null;
 let rnnoiseInstance: any = null;
+
+let FFmpegClass: any = null;
+let toBlobURLFn: any = null;
+
+let workerIntercepted = false;
+
+/**
+ * Overrides the browser's global Worker constructor.
+ * Since the browser Same-Origin Policy blocks loading Web Workers from a CDN URL
+ * (like jsdelivr or unpkg), this interceptor wraps any cross-origin worker script
+ * inside a local same-origin Blob URL worker that fetches the code via importScripts.
+ */
+function interceptWorker() {
+  if (typeof window === 'undefined' || workerIntercepted) return;
+  
+  const OriginalWorker = window.Worker;
+  
+  window.Worker = function (scriptURL: string | URL, options?: WorkerOptions) {
+    const urlStr = scriptURL.toString();
+    
+    // Redirect cross-origin workers to a local blob wrapper
+    if (urlStr.startsWith('https://') || urlStr.startsWith('http://')) {
+      try {
+        const parsedUrl = new URL(urlStr);
+        if (parsedUrl.origin !== window.location.origin) {
+          const isModule = options?.type === 'module';
+          console.log(`[Worker Interceptor] Redirecting cross-origin worker: ${urlStr} (module: ${isModule})`);
+          
+          const blobCode = isModule 
+            ? `import ${JSON.stringify(urlStr)};`
+            : `importScripts(${JSON.stringify(urlStr)});`;
+            
+          const blob = new Blob([blobCode], { type: 'application/javascript' });
+          const blobURL = URL.createObjectURL(blob);
+          return new OriginalWorker(blobURL, options);
+        }
+      } catch (e) {
+        console.error('[Worker Interceptor] Failed to parse URL:', e);
+      }
+    }
+    
+    return new OriginalWorker(scriptURL, options);
+  } as any;
+  
+  workerIntercepted = true;
+}
+
+/**
+ * Loads the FFmpeg and util helper modules directly from CDN at runtime.
+ * By using eval-based dynamic import(), we completely bypass Next.js/Turbopack
+ * compile-time resolution, ensuring the bundler never traces or fails on
+ * internal dynamic imports within these packages.
+ */
+async function loadFFmpegModules() {
+  if (FFmpegClass && toBlobURLFn) return;
+  
+  interceptWorker();
+
+  const fUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@ffmpeg', 'ffmpeg@0.12.15', '+esm'].join('/');
+  const uUrl = ['https:', '', 'cdn.jsdelivr.net', 'npm', '@ffmpeg', 'util@0.12.1', '+esm'].join('/');
+  
+  const ffmpegMod = await eval(`import("${fUrl}")`);
+  const utilMod = await eval(`import("${uUrl}")`);
+  
+  FFmpegClass = ffmpegMod.FFmpeg;
+  toBlobURLFn = utilMod.toBlobURL;
+}
 
 /**
  * Initializes and returns the FFmpeg singleton instance.
  * Uses unpkg CDN to load the FFmpeg WebAssembly binaries.
  */
-export async function initFFmpeg(onLog?: (message: string) => void): Promise<FFmpeg> {
+export async function initFFmpeg(onLog?: (message: string) => void): Promise<any> {
+  await loadFFmpegModules();
+
   if (ffmpegInstance) {
     return ffmpegInstance;
   }
 
-  const ffmpeg = new FFmpeg();
+  const ffmpeg = new FFmpegClass();
 
-  ffmpeg.on('log', ({ message }) => {
+  ffmpeg.on('log', ({ message }: any) => {
     // Only console.log for debugging, do not propagate raw shell commands to user interface
     console.log(`[Engine Log] ${message}`);
   });
 
-  ffmpeg.on('progress', ({ progress }) => {
+  ffmpeg.on('progress', ({ progress }: any) => {
     if (onLog) onLog(`Isolating audio track... ${Math.round(progress * 100)}%`);
     console.log(`[Engine Progress] ${progress}`);
   });
@@ -30,8 +97,8 @@ export async function initFFmpeg(onLog?: (message: string) => void): Promise<FFm
   const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
   
   await ffmpeg.load({
-    coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
-    wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/octet-stream'),
+    coreURL: await toBlobURLFn(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
+    wasmURL: await toBlobURLFn(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
   });
 
   ffmpegInstance = ffmpeg;
