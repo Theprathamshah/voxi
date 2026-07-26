@@ -186,32 +186,34 @@ export interface PipelineOptions {
   startTime: number;
   endTime: number;
   denoise: boolean;
-  bitrate: '128k' | '192k' | '320k';
+  bitrate: '128k' | '192k' | '320k' | 'wav';
+  outputFormat: 'audio' | 'video';
 }
 
 /**
- * Runs the full end-to-end audio processing pipeline:
+ * Runs the full end-to-end media processing pipeline:
  * 1. Initializes media engines.
  * 2. Extracts mono audio from video slice [startTime, endTime].
  * 3. Decodes the extracted audio.
- * 4. Option: Runs audio cleanup filter.
+ * 4. Option: Runs audio cleanup filter (RNNoise).
  * 5. Re-encodes the clean frames to WAV.
- * 6. Converts the WAV to MP3 format with user-selected quality.
+ * 6. Converts the WAV to requested output format (MP3, WAV, or Muxed MP4 video).
  * 7. Returns a local play-back Blob URL.
  */
 export async function processVideoPipeline(
   videoFile: File,
   options: PipelineOptions,
   onStatus: (message: string) => void
-): Promise<{ mp3Url: string; duration: number }> {
+): Promise<{ url: string; duration: number }> {
   let audioCtx: AudioContext | null = null;
   
   const inputFileName = 'input.mp4';
   const extWavName = 'extracted.wav';
   const cleanWavName = 'cleaned.wav';
   const outputMp3Name = 'output.mp3';
+  const finalVideoName = 'final_output.mp4';
 
-  const { startTime, endTime, denoise, bitrate } = options;
+  const { startTime, endTime, denoise, bitrate, outputFormat } = options;
 
   try {
     onStatus('Initializing processing engine...');
@@ -223,7 +225,7 @@ export async function processVideoPipeline(
     if (denoise) {
       onStatus('Loading AI enhancement model...');
       rnnoise = await initRnnoise();
-      expectedSampleRate = rnnoise.getRequiredPCMFrequency(); // Typically 44100Hz for this build
+      expectedSampleRate = rnnoise.getRequiredPCMFrequency(); // Typically 44100Hz
     }
 
     onStatus('Reading video stream...');
@@ -274,8 +276,7 @@ export async function processVideoPipeline(
           paddedChunk.set(chunk);
         }
 
-        // processAudioFrame works in-place on the WASM memory buffer,
-        // modifying the Float32Array values directly.
+        // processAudioFrame works in-place on the WASM memory buffer
         rnnoise.processAudioFrame(paddedChunk, true);
 
         // Copy back the denoised output
@@ -300,20 +301,58 @@ export async function processVideoPipeline(
     onStatus('Finalizing audio compile...');
     await ffmpeg.writeFile(cleanWavName, new Uint8Array(cleanWavBuffer));
 
-    onStatus(`Exporting file to MP3 (${bitrate === '128k' ? 'standard' : bitrate === '192k' ? 'high' : 'ultra'})...`);
-    await ffmpeg.exec([
-      '-i', cleanWavName,
-      '-codec:a', 'libmp3lame',
-      '-b:a', bitrate,
-      outputMp3Name
-    ]);
+    let finalUrl = '';
 
-    onStatus('Generating output stream...');
-    const mp3Data = (await ffmpeg.readFile(outputMp3Name)) as Uint8Array;
-    
-    onStatus('Building download link...');
-    const mp3Blob = new Blob([mp3Data as any], { type: 'audio/mp3' });
-    const mp3Url = URL.createObjectURL(mp3Blob);
+    if (outputFormat === 'video') {
+      onStatus('Muxing clean audio with video track (stream copy)...');
+      // Copy video stream, encode audio to AAC
+      await ffmpeg.exec([
+        '-ss', startTime.toString(),
+        '-to', endTime.toString(),
+        '-i', inputFileName,
+        '-i', cleanWavName,
+        '-c:v', 'copy',
+        '-c:a', 'aac',
+        '-map', '0:v:0',
+        '-map', '1:a:0',
+        '-shortest',
+        finalVideoName
+      ]);
+
+      onStatus('Generating output video stream...');
+      const videoData = (await ffmpeg.readFile(finalVideoName)) as Uint8Array;
+      const videoBlob = new Blob([videoData as any], { type: 'video/mp4' });
+      finalUrl = URL.createObjectURL(videoBlob);
+
+      try {
+        await ffmpeg.deleteFile(finalVideoName);
+      } catch (e) {}
+    } else {
+      // Audio export format
+      if (bitrate === 'wav') {
+        onStatus('Generating WAV output stream...');
+        const wavData = (await ffmpeg.readFile(cleanWavName)) as Uint8Array;
+        const wavBlob = new Blob([wavData as any], { type: 'audio/wav' });
+        finalUrl = URL.createObjectURL(wavBlob);
+      } else {
+        onStatus(`Exporting file to MP3 (${bitrate === '128k' ? 'standard' : bitrate === '192k' ? 'high' : 'ultra'})...`);
+        await ffmpeg.exec([
+          '-i', cleanWavName,
+          '-codec:a', 'libmp3lame',
+          '-b:a', bitrate,
+          outputMp3Name
+        ]);
+
+        onStatus('Generating output audio stream...');
+        const mp3Data = (await ffmpeg.readFile(outputMp3Name)) as Uint8Array;
+        const mp3Blob = new Blob([mp3Data as any], { type: 'audio/mp3' });
+        finalUrl = URL.createObjectURL(mp3Blob);
+
+        try {
+          await ffmpeg.deleteFile(outputMp3Name);
+        } catch (e) {}
+      }
+    }
 
     // Clean up temporary files on virtual FS to free browser/WASM memory
     onStatus('Clearing temporary buffers...');
@@ -321,13 +360,12 @@ export async function processVideoPipeline(
       await ffmpeg.deleteFile(inputFileName);
       await ffmpeg.deleteFile(extWavName);
       await ffmpeg.deleteFile(cleanWavName);
-      await ffmpeg.deleteFile(outputMp3Name);
     } catch (e) {
       console.warn('Cache clear warning:', e);
     }
 
-    onStatus('Clean audio export completed successfully.');
-    return { mp3Url, duration };
+    onStatus('Export completed successfully.');
+    return { url: finalUrl, duration };
 
   } catch (error: any) {
     console.error('Processing pipeline failure:', error);

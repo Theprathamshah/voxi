@@ -54,7 +54,8 @@ export default function Home() {
   
   // Pipeline Settings
   const [denoise, setDenoise] = useState<boolean>(true);
-  const [bitrate, setBitrate] = useState<'128k' | '192k' | '320k'>('192k');
+  const [bitrate, setBitrate] = useState<'128k' | '192k' | '320k' | 'wav'>('128k');
+  const [outputFormat, setOutputFormat] = useState<'audio' | 'video'>('audio');
 
   // Process States
   const [processing, setProcessing] = useState<boolean>(false);
@@ -367,7 +368,8 @@ export default function Home() {
     if (!outputUrl || !file) return;
     const a = document.createElement('a');
     a.href = outputUrl;
-    a.download = `cleaned-${file.name.replace('.mp4', '') || 'audio'}.mp3`;
+    const ext = outputFormat === 'video' ? 'mp4' : (bitrate === 'wav' ? 'wav' : 'mp3');
+    a.download = `cleaned-${file.name.replace('.mp4', '') || 'media'}.${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -375,7 +377,8 @@ export default function Home() {
     posthog.capture('cleaned_audio_downloaded', {
       duration_seconds: cleanedDuration ? Number(cleanedDuration.toFixed(2)) : null,
       denoise_enabled: denoise,
-      bitrate: bitrate
+      bitrate: bitrate,
+      output_format: outputFormat
     });
   };
 
@@ -515,7 +518,7 @@ export default function Home() {
     }
 
     // Free tier bounds check (Requires Premium)
-    if ((trimDuration > 60 || fileSizeMB > 100) && !isPro) {
+    if ((trimDuration > 60 || fileSizeMB > 100 || outputFormat === 'video') && !isPro) {
       setShowPaywallModal(true);
       return;
     }
@@ -533,7 +536,8 @@ export default function Home() {
       video_duration: Number(videoDuration.toFixed(2)),
       trim_duration: Number(trimDuration.toFixed(2)),
       denoise_enabled: denoise,
-      bitrate: bitrate
+      bitrate: bitrate,
+      output_format: outputFormat
     });
 
     try {
@@ -544,6 +548,7 @@ export default function Home() {
           endTime,
           denoise,
           bitrate,
+          outputFormat
         },
         (msg) => {
           setStatusText(msg);
@@ -569,15 +574,16 @@ export default function Home() {
         }
       );
 
-      setOutputUrl(result.mp3Url);
+      setOutputUrl(result.url);
       setCleanedDuration(result.duration);
       setCurrentStep('done');
-      setStatusText('Cleaned audio output is ready!');
+      setStatusText(outputFormat === 'video' ? 'Cleaned video output is ready!' : 'Cleaned audio output is ready!');
       
       posthog.capture('pipeline_completed', {
         trim_duration: Number(trimDuration.toFixed(2)),
         denoise_enabled: denoise,
         bitrate: bitrate,
+        output_format: outputFormat,
         output_duration: Number(result.duration.toFixed(2))
       });
     } catch (error: any) {
@@ -857,80 +863,132 @@ export default function Home() {
               </div>
             )}
           </section>
-
-          {/* Settings Panel */}
           <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-4">
             <h2 className="text-sm font-bold tracking-tight text-zinc-200 flex items-center gap-2 border-b border-zinc-800/60 pb-3">
               <Settings className="w-4 h-4 text-emerald-400" />
               Extraction Options
             </h2>
             
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="flex flex-col gap-5">
               
-              {/* Denoise toggle */}
+              {/* Output Format */}
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-zinc-400 font-medium">Audio Enhancement</span>
-                <div className="flex items-center gap-3 mt-1.5">
+                <span className="text-xs font-semibold text-zinc-400 font-medium">Export Format</span>
+                <div className="flex items-center gap-2 mt-1">
                   <button
-                    onClick={() => setDenoise(true)}
+                    onClick={() => setOutputFormat('audio')}
                     disabled={processing}
-                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                      denoise 
+                    className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                      outputFormat === 'audio' 
                         ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
                         : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
                     }`}
                   >
-                    Clean Voice (AI)
+                    Audio (MP3/WAV)
                   </button>
                   <button
-                    onClick={() => setDenoise(false)}
+                    onClick={() => {
+                      if (!isPro) {
+                        setShowPaywallModal(true);
+                      } else {
+                        setOutputFormat('video');
+                      }
+                    }}
                     disabled={processing}
-                    className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition ${
-                      !denoise 
-                        ? 'bg-zinc-850 border-zinc-700 text-zinc-300' 
+                    className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                      outputFormat === 'video' 
+                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
                         : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
                     }`}
                   >
-                    Original Audio
+                    <span>Ready-to-Post Video (MP4)</span>
+                    {!isPro && <Lock className="w-3 h-3 text-amber-500 flex-shrink-0" />}
                   </button>
                 </div>
-                <p className="text-[10px] text-zinc-500 leading-normal mt-1">
-                  Isolates human speech and suppresses background noise.
+                <p className="text-[10px] text-zinc-500 leading-normal mt-0.5">
+                  {outputFormat === 'video' 
+                    ? 'Export the MP4 video with background noise completely removed. (Premium feature)' 
+                    : 'Export the clean, isolated audio track.'}
                 </p>
               </div>
 
-              {/* Bitrate Selector */}
-              <div className="flex flex-col gap-2">
-                <span className="text-xs font-semibold text-zinc-400 font-medium">Output Quality</span>
-                <div className="flex items-center gap-2 mt-1.5">
-                  {(['128k', '192k', '320k'] as const).map((rate) => {
-                    const isLocked = !isPro && rate !== '128k';
-                    return (
-                      <button
-                        key={rate}
-                        onClick={() => {
-                          if (isLocked) {
-                            setShowPaywallModal(true);
-                          } else {
-                            setBitrate(rate);
-                          }
-                        }}
-                        disabled={processing}
-                        className={`flex-1 py-2 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-1 ${
-                          bitrate === rate 
-                            ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
-                            : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
-                        }`}
-                      >
-                        <span>{rate === '128k' ? 'Standard' : rate === '192k' ? 'High' : 'Ultra'}</span>
-                        {isLocked && <Lock className="w-3 h-3 text-amber-500 flex-shrink-0" />}
-                      </button>
-                    );
-                  })}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-2 border-t border-zinc-800/40">
+                {/* Denoise toggle */}
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-semibold text-zinc-400 font-medium">Audio Enhancement</span>
+                  <div className="flex items-center gap-3 mt-1.5">
+                    <button
+                      onClick={() => setDenoise(true)}
+                      disabled={processing}
+                      className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                        denoise 
+                          ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
+                          : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                      }`}
+                    >
+                      Clean Voice (AI)
+                    </button>
+                    <button
+                      onClick={() => setDenoise(false)}
+                      disabled={processing}
+                      className={`flex-1 py-2 px-3 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                        !denoise 
+                          ? 'bg-zinc-850 border-zinc-700 text-zinc-300' 
+                          : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                      }`}
+                    >
+                      Original Audio
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-zinc-500 leading-normal mt-1">
+                    Isolates human speech and suppresses background noise.
+                  </p>
                 </div>
-                <p className="text-[10px] text-zinc-500 leading-normal mt-1">
-                  Higher settings produce clearer outputs with slightly larger file sizes.
-                </p>
+
+                {/* Bitrate / Output Quality Selector */}
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-semibold text-zinc-400 font-medium">Output Quality</span>
+                  {outputFormat === 'video' ? (
+                    <div className="bg-zinc-950/40 border border-zinc-850 p-2.5 rounded-xl text-[10px] text-zinc-500 leading-normal mt-1.5 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                      Automatic high-quality AAC audio encoding for MP4 video container.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 mt-1.5">
+                        {(['128k', '192k', '320k', 'wav'] as const).map((rate) => {
+                          const isLocked = !isPro && rate !== '128k';
+                          return (
+                            <button
+                              key={rate}
+                              onClick={() => {
+                                if (isLocked) {
+                                  setShowPaywallModal(true);
+                                } else {
+                                  setBitrate(rate);
+                                }
+                              }}
+                              disabled={processing}
+                              className={`flex-1 py-2 rounded-xl border text-[10px] font-semibold transition flex items-center justify-center gap-0.5 cursor-pointer ${
+                                bitrate === rate 
+                                  ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400' 
+                                  : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                              }`}
+                            >
+                              <span>{rate === 'wav' ? 'WAV' : rate.replace('k', 'K')}</span>
+                              {isLocked && <Lock className="w-2.5 h-2.5 text-amber-500 flex-shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10px] text-zinc-500 leading-normal mt-1">
+                        {bitrate === 'wav' 
+                          ? 'Lossless uncompressed WAV format. (Premium feature)' 
+                          : 'MP3 compression format. Higher settings produce clearer outputs.'}
+                      </p>
+                    </>
+                  )}
+                </div>
               </div>
 
             </div>
@@ -1038,7 +1096,9 @@ export default function Home() {
                     <CheckCircle className="w-5 h-5 text-emerald-400" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-bold tracking-tight text-zinc-100">Cleaned Audio</h2>
+                    <h2 className="text-sm font-bold tracking-tight text-zinc-100">
+                      {outputFormat === 'video' ? 'Cleaned Video' : 'Cleaned Audio'}
+                    </h2>
                     <p className="text-[10px] text-zinc-500">Duration: {cleanedDuration && `${Math.round(cleanedDuration)} seconds`}</p>
                   </div>
                 </div>
@@ -1047,7 +1107,7 @@ export default function Home() {
                   className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition active:scale-[0.97] cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Download MP3
+                  Download {outputFormat === 'video' ? 'Video (MP4)' : (bitrate === 'wav' ? 'WAV' : 'MP3')}
                 </button>
               </div>
 
@@ -1055,37 +1115,47 @@ export default function Home() {
                 <div className="flex items-center justify-between text-xs text-zinc-400">
                   <div className="flex items-center gap-1.5 font-medium">
                     <Music className="w-3.5 h-3.5 text-emerald-400" />
-                    Audio Output
+                    {outputFormat === 'video' ? 'Video Output' : 'Audio Output'}
                   </div>
                 </div>
 
-                <audio 
-                  ref={cleanAudioRef}
-                  src={outputUrl} 
-                  controls 
-                  className="w-full text-zinc-100 bg-zinc-900/60 rounded-xl"
-                />
+                {outputFormat === 'video' ? (
+                  <video 
+                    src={outputUrl} 
+                    controls 
+                    className="w-full rounded-xl border border-zinc-850 bg-zinc-950 max-h-[300px]"
+                  />
+                ) : (
+                  <>
+                    <audio 
+                      ref={cleanAudioRef}
+                      src={outputUrl} 
+                      controls 
+                      className="w-full text-zinc-100 bg-zinc-900/60 rounded-xl"
+                    />
 
-                {/* Animated wave */}
-                <div className="flex items-center justify-center gap-1 h-8 mt-1 border-t border-zinc-900/60 pt-3">
-                  {Array.from({ length: 24 }).map((_, i) => {
-                    const animationDelay = `${(i * 0.08).toFixed(2)}s`;
-                    const animationDuration = `${(0.4 + Math.random() * 0.6).toFixed(2)}s`;
-                    return (
-                      <div 
-                        key={i} 
-                        className={`w-1 bg-emerald-500 rounded-full transition-all ${
-                          isPlayingCleaned ? 'h-full animate-bounce' : 'h-1.5'
-                        }`} 
-                        style={{
-                          animationDelay,
-                          animationDuration,
-                          opacity: isPlayingCleaned ? 0.8 : 0.2
-                        }}
-                      />
-                    );
-                  })}
-                </div>
+                    {/* Animated wave */}
+                    <div className="flex items-center justify-center gap-1 h-8 mt-1 border-t border-zinc-900/60 pt-3">
+                      {Array.from({ length: 24 }).map((_, i) => {
+                        const animationDelay = `${(i * 0.08).toFixed(2)}s`;
+                        const animationDuration = `${(0.4 + Math.random() * 0.6).toFixed(2)}s`;
+                        return (
+                          <div 
+                            key={i} 
+                            className={`w-1 bg-emerald-500 rounded-full transition-all ${
+                              isPlayingCleaned ? 'h-full animate-bounce' : 'h-1.5'
+                            }`} 
+                            style={{
+                              animationDelay,
+                              animationDuration,
+                              opacity: isPlayingCleaned ? 0.8 : 0.2
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             </section>
           )}
