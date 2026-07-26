@@ -1,0 +1,18 @@
+{
+  "mock_user_123": {
+    "user_id": "mock_user_123",
+    "credits_used": 0,
+    "stripe_customer_id": "cus_test_ozrqfaxr",
+    "stripe_subscription_id": "sub_test_3eoul281",
+    "plan_type": "pro",
+    "updated_at": "2026-07-26T08:56:16.519Z"
+  },
+  "mock_user_456": {
+    "user_id": "mock_user_456",
+    "credits_used": 0,
+    "stripe_customer_id": "cus_test_c18rda9l",
+    "stripe_subscription_id": "sub_test_kce9lsoz",
+    "plan_type": "pro",
+    "updated_at": "2026-07-26T08:56:23.976Z"
+  }
+}

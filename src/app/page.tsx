@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
+import posthog from 'posthog-js';
 import { processVideoPipeline, destroyRnnoise } from '@/lib/audio/audioProcessor';
+import { supabase } from '@/lib/supabase';
+import { User } from '@supabase/supabase-js';
 import { 
   FileVideo, 
   Play, 
@@ -9,15 +12,33 @@ import {
   RefreshCw, 
   Trash2, 
   Settings, 
-  Activity, 
   Download, 
   Sliders, 
   Music, 
   Sparkles,
-  Clock
+  Clock,
+  Lock,
+  Unlock,
+  LogIn,
+  LogOut,
+  User as UserIcon,
+  Mail,
+  Key,
+  X,
+  ShieldCheck,
+  AlertCircle,
+  ArrowRight
 } from 'lucide-react';
 
 type PipelineStep = 'idle' | 'ffmpeg_init' | 'extracting' | 'denoising' | 'encoding' | 'done' | 'error';
+type SubscriptionData = {
+  plan_type: 'free' | 'pro';
+  stripe_customer_id?: string | null;
+  stripe_subscription_id?: string | null;
+  credits_used?: number;
+};
+
+const FREE_LIMIT_SECONDS = 60;
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
@@ -38,6 +59,23 @@ export default function Home() {
   const [cleanedDuration, setCleanedDuration] = useState<number | null>(null);
   const [isPlayingCleaned, setIsPlayingCleaned] = useState<boolean>(false);
 
+  // Auth & Subscription States
+  const [user, setUser] = useState<User | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionData | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
+  const [showPaywallModal, setShowPaywallModal] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState<string>('');
+  const [authPassword, setAuthPassword] = useState<string>('');
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  
+  // Upgrade / Stripe State
+  const [checkoutLoading, setCheckoutLoading] = useState<boolean>(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [notification, setNotification] = useState<{ type: 'success' | 'info' | 'error'; message: string } | null>(null);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cleanAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -48,6 +86,200 @@ export default function Home() {
       if (videoUrl) URL.revokeObjectURL(videoUrl);
     };
   }, [videoUrl]);
+
+  // Load Auth State
+  useEffect(() => {
+    // Get initial session
+    supabase.auth.getSession().then((res: any) => {
+      const session = res?.data?.session;
+      setUser(session?.user ?? null);
+    });
+
+    // Listen for auth changes
+    const authRes: any = supabase.auth.onAuthStateChange((_event: string, session: any) => {
+      setUser(session?.user ?? null);
+    });
+    const authSubscription = authRes?.data?.subscription;
+
+    // Check for stripe redirect query params
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('checkout') === 'success') {
+        setNotification({
+          type: 'success',
+          message: 'Payment completed successfully! We are upgrading your account...'
+        });
+        // Clear params from URL
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } else if (urlParams.get('checkout') === 'cancelled') {
+        setNotification({
+          type: 'info',
+          message: 'Checkout cancelled. No charges were made.'
+        });
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    }
+
+    return () => {
+      authSubscription.unsubscribe();
+    };
+  }, []);
+
+  // Fetch subscription info when user changes
+  useEffect(() => {
+    if (!user) {
+      setSubscription(null);
+      return;
+    }
+
+    const fetchSubscription = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('subscriptions')
+          .select('*')
+          .single();
+
+        if (error) {
+          console.warn('Subscription entry not found or error. Defaulting to free.', error);
+          setSubscription({ plan_type: 'free' });
+        } else {
+          setSubscription(data);
+          // If the user was upgraded to Pro, remove the success notification
+          if (data.plan_type === 'pro') {
+            setNotification(null);
+          }
+        }
+      } catch (err) {
+        console.error('Fetch subscription error:', err);
+        setSubscription({ plan_type: 'free' });
+      }
+    };
+
+    fetchSubscription();
+
+    // Listen to real-time updates on subscription table for this user
+    const channel = supabase
+      .channel(`subscription-updates-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'subscriptions',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload: any) => {
+          console.log('Real-time subscription update received:', payload.new);
+          const newSub = payload.new as SubscriptionData;
+          setSubscription(newSub);
+          if (newSub.plan_type === 'pro') {
+            setNotification({
+              type: 'success',
+              message: '🎉 Congratulations! Your account has been upgraded to PRO!'
+            });
+            setShowPaywallModal(false);
+            // Hide notification after 5 seconds
+            setTimeout(() => setNotification(null), 5000);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user]);
+
+  // Auth Operations
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError(null);
+
+    try {
+      if (authMode === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail,
+          password: authPassword,
+        });
+        if (error) throw error;
+        setShowAuthModal(false);
+      } else {
+        const { error, data } = await supabase.auth.signUp({
+          email: authEmail,
+          password: authPassword,
+        });
+        if (error) throw error;
+        
+        // Instruct user to check email or log in (depending on Supabase config, it might auto-sign in or need confirm)
+        if (data.session) {
+          setShowAuthModal(false);
+        } else {
+          setAuthMessage("Account created! Please check your email for confirmation or try signing in.");
+          setAuthMode('login');
+        }
+      }
+    } catch (err: any) {
+      setAuthError(err.message || 'Authentication failed');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setFile(null);
+    if (videoUrl) {
+      URL.revokeObjectURL(videoUrl);
+      setVideoUrl(null);
+    }
+    setOutputUrl(null);
+    setCleanedDuration(null);
+    setCurrentStep('idle');
+    setStatusText('Ready');
+    setNotification({
+      type: 'info',
+      message: 'Logged out successfully.'
+    });
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  const handleUpgrade = async () => {
+    if (!user) {
+      setAuthMessage("Please log in or sign up to upgrade to PRO.");
+      setAuthMode('login');
+      setShowAuthModal(true);
+      return;
+    }
+
+    setCheckoutLoading(true);
+    setCheckoutError(null);
+
+    try {
+      const res = await fetch('/api/stripe/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user.id,
+          email: user.email,
+        }),
+      });
+
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        throw new Error(data.error || 'Failed to initialize checkout');
+      }
+    } catch (err: any) {
+      console.error('Upgrade session error:', err);
+      setCheckoutError(err.message || 'Failed to direct to Stripe checkout.');
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -68,6 +300,11 @@ export default function Home() {
       setCleanedDuration(null);
       setCurrentStep('idle');
       setStatusText('Video loaded');
+
+      posthog.capture('video_uploaded', {
+        file_name: selectedFile.name,
+        file_size_mb: Number((selectedFile.size / (1024 * 1024)).toFixed(2)),
+      });
       
       const tempVideo = document.createElement('video');
       tempVideo.src = url;
@@ -76,6 +313,11 @@ export default function Home() {
         setVideoDuration(dur);
         setStartTime(0);
         setEndTime(dur);
+
+        posthog.capture('video_duration_loaded', {
+          duration_seconds: Number(dur.toFixed(2)),
+          file_size_mb: Number((selectedFile.size / (1024 * 1024)).toFixed(2)),
+        });
       };
     }
   };
@@ -103,6 +345,21 @@ export default function Home() {
   const startPipeline = async () => {
     if (!file) return;
 
+    // Check Free limit check
+    const trimDuration = endTime - startTime;
+    const isPro = subscription?.plan_type === 'pro';
+
+    if (trimDuration > FREE_LIMIT_SECONDS && !isPro) {
+      if (!user) {
+        setAuthMessage("To process media files longer than 60 seconds, please log in or sign up.");
+        setAuthMode('login');
+        setShowAuthModal(true);
+      } else {
+        setShowPaywallModal(true);
+      }
+      return;
+    }
+
     if (typeof window !== 'undefined' && !window.crossOriginIsolated) {
       alert("Notice: Cross-Origin Isolation is not active in this browser tab. If you are using Brave, please disable Brave Shields for this site (click the orange lion icon in the address bar and toggle it off) to allow offline audio processing, or make sure you are running on localhost with proper COOP/COEP headers.");
     }
@@ -111,6 +368,13 @@ export default function Home() {
     setOutputUrl(null);
     setCleanedDuration(null);
     setCurrentStep('ffmpeg_init');
+
+    posthog.capture('pipeline_started', {
+      video_duration: Number(videoDuration.toFixed(2)),
+      trim_duration: Number(trimDuration.toFixed(2)),
+      denoise_enabled: denoise,
+      bitrate: bitrate
+    });
 
     try {
       const result = await processVideoPipeline(
@@ -124,14 +388,23 @@ export default function Home() {
         (msg) => {
           setStatusText(msg);
           
+          let nextStep: PipelineStep | null = null;
           if (msg.includes('Initializing')) {
-            setCurrentStep('ffmpeg_init');
+            nextStep = 'ffmpeg_init';
           } else if (msg.includes('Extracting')) {
-            setCurrentStep('extracting');
+            nextStep = 'extracting';
           } else if (msg.includes('Applying') || msg.includes('Voice')) {
-            setCurrentStep('denoising');
+            nextStep = 'denoising';
           } else if (msg.includes('Finalizing') || msg.includes('Exporting')) {
-            setCurrentStep('encoding');
+            nextStep = 'encoding';
+          }
+
+          if (nextStep && nextStep !== currentStep) {
+            setCurrentStep(nextStep);
+            posthog.capture('pipeline_step_changed', {
+              step: nextStep,
+              status_message: msg
+            });
           }
         }
       );
@@ -140,15 +413,28 @@ export default function Home() {
       setCleanedDuration(result.duration);
       setCurrentStep('done');
       setStatusText('Cleaned audio output is ready!');
+      
+      posthog.capture('pipeline_completed', {
+        trim_duration: Number(trimDuration.toFixed(2)),
+        denoise_enabled: denoise,
+        bitrate: bitrate,
+        output_duration: Number(result.duration.toFixed(2))
+      });
     } catch (error: any) {
       setCurrentStep('error');
       setStatusText(`Pipeline failed: ${error?.message || error}`);
+      
+      posthog.capture('pipeline_failed', {
+        step_where_failed: currentStep,
+        error_message: error?.message || String(error)
+      });
     } finally {
       setProcessing(false);
     }
   };
 
   const handleClear = () => {
+    posthog.capture('pipeline_cleared');
     setFile(null);
     if (videoUrl) {
       URL.revokeObjectURL(videoUrl);
@@ -180,12 +466,37 @@ export default function Home() {
     };
   }, [outputUrl]);
 
+  const isPro = subscription?.plan_type === 'pro';
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-emerald-500/20 selection:text-emerald-400">
       {/* Background gradients */}
       <div className="absolute top-0 left-0 w-full h-[600px] bg-gradient-to-b from-indigo-500/10 via-purple-500/5 to-transparent pointer-events-none" />
       <div className="absolute top-[20%] right-[-10%] w-[500px] h-[500px] bg-emerald-500/5 rounded-full blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[10%] left-[-15%] w-[600px] h-[600px] bg-indigo-500/5 rounded-full blur-[140px] pointer-events-none" />
+
+      {/* Alert Notifications */}
+      {notification && (
+        <div className={`fixed top-4 right-4 z-55 max-w-sm w-full p-4 rounded-xl border shadow-xl flex items-start gap-3 backdrop-blur-md animate-in slide-in-from-top-5 duration-350 ${
+          notification.type === 'success' 
+            ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300' 
+            : notification.type === 'error'
+              ? 'bg-red-950/80 border-red-500/50 text-red-300'
+              : 'bg-zinc-900/90 border-zinc-800 text-zinc-300'
+        }`}>
+          {notification.type === 'success' ? (
+            <CheckCircle className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+          )}
+          <div className="flex-1">
+            <p className="text-xs font-semibold leading-relaxed">{notification.message}</p>
+          </div>
+          <button onClick={() => setNotification(null)} className="text-zinc-500 hover:text-zinc-300 transition">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Header */}
       <header className="relative z-10 border-b border-zinc-900 bg-zinc-950/60 backdrop-blur-md p-5 px-6">
@@ -199,8 +510,12 @@ export default function Home() {
                 <span className="text-xl font-black tracking-tight bg-gradient-to-r from-emerald-400 to-teal-200 bg-clip-text text-transparent">
                   ClearMic
                 </span>
-                <span className="text-[10px] bg-zinc-900 border border-zinc-800 text-emerald-400 px-2 py-0.5 rounded-full font-bold">
-                  PRO
+                <span className={`text-[10px] border px-2 py-0.5 rounded-full font-bold transition-all duration-300 ${
+                  isPro 
+                    ? 'bg-gradient-to-r from-emerald-500/10 to-teal-400/10 border-emerald-500/30 text-emerald-400' 
+                    : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                }`}>
+                  {isPro ? 'PRO' : 'FREE TIER'}
                 </span>
               </div>
               <p className="text-xs text-zinc-400 font-medium">Professional Background Noise Cancellation</p>
@@ -208,9 +523,43 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="text-xs font-semibold text-zinc-400 bg-zinc-900/60 border border-zinc-800/80 px-4 py-2 rounded-xl backdrop-blur">
-              ⚡ Secure local offline processing
-            </div>
+            {user ? (
+              <div className="flex items-center gap-3">
+                <div className="hidden sm:flex flex-col items-end">
+                  <span className="text-xs text-zinc-300 font-medium max-w-[150px] truncate">{user.email}</span>
+                  <span className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">
+                    Plan: <span className={isPro ? 'text-emerald-400' : 'text-zinc-400'}>{isPro ? 'Pro' : 'Free'}</span>
+                  </span>
+                </div>
+                {!isPro && (
+                  <button 
+                    onClick={() => setShowPaywallModal(true)}
+                    className="bg-gradient-to-r from-emerald-500 to-teal-400 hover:opacity-95 text-zinc-950 text-xs font-bold px-3.5 py-1.5 rounded-xl transition duration-250 active:scale-[0.97]"
+                  >
+                    Upgrade
+                  </button>
+                )}
+                <button
+                  onClick={handleLogout}
+                  className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 rounded-xl transition"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setAuthError(null);
+                  setAuthMessage(null);
+                  setShowAuthModal(true);
+                }}
+                className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 text-zinc-200 text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition active:scale-[0.97]"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -280,9 +629,9 @@ export default function Home() {
                       <Sliders className="w-3.5 h-3.5 text-emerald-400" />
                       Select Range
                     </div>
-                    <div className="flex items-center gap-3">
-                      <div>Start: <span className="text-emerald-400 font-mono font-bold">{startTime.toFixed(1)}s</span></div>
-                      <div>End: <span className="text-emerald-400 font-mono font-bold">{endTime.toFixed(1)}s</span></div>
+                    <div className="flex items-center gap-3 font-mono">
+                      <div>Start: <span className="text-emerald-400 font-bold">{startTime.toFixed(1)}s</span></div>
+                      <div>End: <span className="text-emerald-400 font-bold">{endTime.toFixed(1)}s</span></div>
                     </div>
                   </div>
 
@@ -316,9 +665,17 @@ export default function Home() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 bg-zinc-900/60 p-2.5 rounded-lg border border-zinc-850">
-                    <Clock className="w-3.5 h-3.5 text-zinc-400" />
-                    Extraction length: <span className="text-zinc-300 font-bold">{(endTime - startTime).toFixed(1)} seconds</span> of video.
+                  <div className="flex items-center justify-between text-[11px] text-zinc-500 bg-zinc-900/60 p-2.5 rounded-lg border border-zinc-850">
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                      Extraction length: <span className="text-zinc-300 font-bold">{(endTime - startTime).toFixed(1)} seconds</span>.
+                    </div>
+                    {!isPro && (
+                      <div className="flex items-center gap-1 text-zinc-400 font-semibold">
+                        <Lock className="w-3 h-3 text-amber-500" />
+                        Free Limit: {FREE_LIMIT_SECONDS}s
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -408,7 +765,7 @@ export default function Home() {
             <button
               onClick={startPipeline}
               disabled={processing || !file}
-              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-3 transition shadow-lg ${
+              className={`w-full py-4 px-6 rounded-2xl font-bold flex items-center justify-center gap-3 transition shadow-lg relative overflow-hidden ${
                 !file 
                   ? 'bg-zinc-800/40 border border-zinc-800/60 text-zinc-500 cursor-not-allowed'
                   : processing
@@ -425,6 +782,11 @@ export default function Home() {
                 <>
                   <Play className="w-5 h-5 fill-current" />
                   Clean & Export Audio
+                  {file && (endTime - startTime) > FREE_LIMIT_SECONDS && !isPro && (
+                    <span className="absolute top-2 right-2 bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded font-bold flex items-center gap-1">
+                      <Lock className="w-2.5 h-2.5" /> PRO
+                    </span>
+                  )}
                 </>
               )}
             </button>
@@ -497,6 +859,13 @@ export default function Home() {
                 <a
                   href={outputUrl}
                   download={`cleaned-${file?.name.replace('.mp4', '') || 'audio'}.mp3`}
+                  onClick={() => {
+                    posthog.capture('cleaned_audio_downloaded', {
+                      duration_seconds: cleanedDuration ? Number(cleanedDuration.toFixed(2)) : null,
+                      denoise_enabled: denoise,
+                      bitrate: bitrate
+                    });
+                  }}
                   className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition active:scale-[0.97]"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -548,11 +917,210 @@ export default function Home() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-zinc-900 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10">
+      <footer className="border-t border-zinc-900 bg-zinc-950/40 backdrop-blur-sm p-6 text-center text-xs text-zinc-600 relative z-10 mt-auto">
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <p>© 2026 ClearMic. Processed securely offline.</p>
         </div>
       </footer>
+
+      {/* ======================================================== */}
+      {/* AUTHENTICATION MODAL */}
+      {/* ======================================================== */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl p-6 flex flex-col gap-5 animate-in zoom-in-95 duration-200">
+            <button 
+              onClick={() => {
+                setShowAuthModal(false);
+                setAuthError(null);
+                setAuthMessage(null);
+              }}
+              className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-200 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col gap-1 text-center mt-2">
+              <h3 className="text-lg font-bold text-zinc-100 flex items-center justify-center gap-2">
+                <Sparkles className="w-5 h-5 text-emerald-400" />
+                {authMode === 'login' ? 'Welcome Back' : 'Create Account'}
+              </h3>
+              <p className="text-xs text-zinc-400">
+                {authMode === 'login' ? 'Sign in to access your subscriptions' : 'Register to save your custom limits'}
+              </p>
+            </div>
+
+            {authMessage && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded-xl text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{authMessage}</span>
+              </div>
+            )}
+
+            {authError && (
+              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAuth} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Email Address</label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                  <input 
+                    type="email" 
+                    required 
+                    placeholder="name@example.com" 
+                    value={authEmail}
+                    onChange={(e) => setAuthEmail(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-2 px-10 text-sm focus:border-emerald-500 focus:outline-none transition"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold text-zinc-400">Password</label>
+                <div className="relative">
+                  <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+                  <input 
+                    type="password" 
+                    required 
+                    placeholder="••••••••" 
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl py-2 px-10 text-sm focus:border-emerald-500 focus:outline-none transition"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full mt-2 bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 font-bold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 hover:opacity-95 transition active:scale-[0.98]"
+              >
+                {authLoading ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    {authMode === 'login' ? 'Sign In' : 'Register Now'}
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="text-center text-xs text-zinc-400 border-t border-zinc-800/60 pt-4">
+              {authMode === 'login' ? (
+                <p>
+                  Don't have an account?{' '}
+                  <button 
+                    onClick={() => { setAuthMode('signup'); setAuthError(null); }}
+                    className="text-emerald-400 font-semibold hover:underline"
+                  >
+                    Sign Up
+                  </button>
+                </p>
+              ) : (
+                <p>
+                  Already have an account?{' '}
+                  <button 
+                    onClick={() => { setAuthMode('login'); setAuthError(null); }}
+                    className="text-emerald-400 font-semibold hover:underline"
+                  >
+                    Sign In
+                  </button>
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* PAYWALL / UPGRADE MODAL */}
+      {/* ======================================================== */}
+      {showPaywallModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl p-6 flex flex-col gap-6 animate-in zoom-in-95 duration-200 bg-gradient-to-b from-zinc-900 to-zinc-950">
+            <button 
+              onClick={() => {
+                setShowPaywallModal(false);
+                setCheckoutError(null);
+              }}
+              className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-200 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex flex-col gap-2 text-center mt-2">
+              <div className="mx-auto bg-emerald-500/10 p-3 rounded-full w-fit border border-emerald-500/30">
+                <Lock className="w-6 h-6 text-emerald-400" />
+              </div>
+              <h3 className="text-lg font-black tracking-tight text-zinc-100 mt-2">
+                Upgrade to ClearMic PRO
+              </h3>
+              <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                You are trying to process a video that exceeds the <span className="font-bold text-amber-400">{FREE_LIMIT_SECONDS} second free limit</span>. Upgrade to unlock full access.
+              </p>
+            </div>
+
+            {checkoutError && (
+              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-400 rounded-xl text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
+
+            <div className="bg-zinc-950/60 border border-zinc-850/80 rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between text-xs font-bold text-zinc-300 border-b border-zinc-900 pb-2">
+                <span>PRO PLAN BENEFITS</span>
+                <span className="text-emerald-400 font-mono text-sm">$9.00 / mo</span>
+              </div>
+              <ul className="text-xs text-zinc-400 flex flex-col gap-2.5">
+                <li className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>Unlimited video/audio file durations</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>Ultra-high bitrate exporting (up to 320k)</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>Priority offline local WASM processing speed</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                  <span>Help support independent development!</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <button
+                onClick={handleUpgrade}
+                disabled={checkoutLoading}
+                className="w-full bg-gradient-to-r from-emerald-500 to-teal-400 text-zinc-950 font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 hover:opacity-95 transition active:scale-[0.98]"
+              >
+                {checkoutLoading ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <Unlock className="w-4 h-4" />
+                    Unlock PRO Instantly
+                  </>
+                )}
+              </button>
+
+              <div className="bg-zinc-950/40 border border-zinc-900 rounded-lg p-3 text-[10px] text-zinc-500 text-center leading-normal">
+                🔒 Safe & secure payments via Stripe checkout. For Stripe test mode, you can use credit card number <span className="font-mono text-zinc-400 font-bold select-all">4242 4242 4242 4242</span>.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

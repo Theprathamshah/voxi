@@ -17,6 +17,8 @@ export const metadata: Metadata = {
   description: "Extract audio from video files and remove background noise entirely in your browser with AI-powered voice isolation.",
 };
 
+import { PHProvider } from "./providers";
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -30,7 +32,9 @@ export default function RootLayout({
       <head>
         <script src="/coi-serviceworker.js" defer async></script>
       </head>
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <PHProvider>{children}</PHProvider>
+      </body>
     </html>
   );
 }
