@@ -121,13 +121,17 @@ export class DodoBillingProvider implements BillingProvider {
     const payload = JSON.parse(rawBody);
     const eventType: string = payload.type;
     const userId: string | undefined = payload.data?.metadata?.userId;
+    const ids = {
+      customerId: payload.data?.customer?.customer_id as string | undefined,
+      subscriptionId: payload.data?.subscription_id as string | undefined,
+    };
 
     if (PRO_EVENTS.has(eventType)) {
-      return { userId, plan: 'pro', eventType: 'checkout_success' };
+      return { userId, plan: 'pro', eventType: 'checkout_success', ...ids };
     }
 
     if (FREE_EVENTS.has(eventType)) {
-      return { userId, plan: 'free', eventType: 'subscription_deleted' };
+      return { userId, plan: 'free', eventType: 'subscription_deleted', ...ids };
     }
 
     // Includes payment.succeeded: a payment on its own does not grant Pro;

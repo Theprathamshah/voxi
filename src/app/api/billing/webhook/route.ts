@@ -3,10 +3,7 @@ import { getBillingProvider } from '@/lib/billing/adapter';
 import { supabaseAdmin, IS_SUPABASE_MOCKED } from '@/lib/supabase';
 import { isMockDevMode } from '@/lib/auth/server';
 import { WebhookResult } from '@/lib/billing/types';
-import fs from 'fs';
-import path from 'path';
-
-const MOCK_DB_PATH = path.join(process.cwd(), 'src/lib/mock_db.json');
+import { readDevJson, writeDevJson, DEV_SUBSCRIPTIONS_FILE, DevSubscriptionDb } from '@/lib/devdb';
 
 type PlanType = 'free' | 'pro';
 
@@ -16,18 +13,24 @@ type PlanType = 'free' | 'pro';
  * fallback: a write that "succeeds" somewhere other than the real database
  * would leave a paying customer on the free plan.
  */
-async function updateSubscriptionInDb(userId: string, planType: PlanType): Promise<void> {
+async function updateSubscriptionInDb(
+  userId: string,
+  planType: PlanType,
+  ids: { customerId?: string; subscriptionId?: string }
+): Promise<void> {
+  // Only overwrite the billing ids when the event carries them.
+  const row = {
+    user_id: userId,
+    plan_type: planType,
+    updated_at: new Date().toISOString(),
+    ...(ids.customerId ? { stripe_customer_id: ids.customerId } : {}),
+    ...(ids.subscriptionId ? { stripe_subscription_id: ids.subscriptionId } : {}),
+  };
+
   if (!IS_SUPABASE_MOCKED) {
     const { error } = await supabaseAdmin
       .from('subscriptions')
-      .upsert(
-        {
-          user_id: userId,
-          plan_type: planType,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id' }
-      );
+      .upsert(row, { onConflict: 'user_id' });
 
     if (error) {
       throw new Error(`Supabase subscription update failed: ${error.message}`);
@@ -44,17 +47,9 @@ async function updateSubscriptionInDb(userId: string, planType: PlanType): Promi
     );
   }
 
-  const db = fs.existsSync(MOCK_DB_PATH)
-    ? JSON.parse(fs.readFileSync(MOCK_DB_PATH, 'utf-8'))
-    : {};
-
-  db[userId] = {
-    ...(db[userId] || { user_id: userId, credits_used: 0 }),
-    plan_type: planType,
-    updated_at: new Date().toISOString(),
-  };
-
-  fs.writeFileSync(MOCK_DB_PATH, JSON.stringify(db, null, 2));
+  const db = readDevJson<DevSubscriptionDb>(DEV_SUBSCRIPTIONS_FILE, {});
+  db[userId] = { ...(db[userId] || {}), ...row };
+  writeDevJson(DEV_SUBSCRIPTIONS_FILE, db);
   console.log(`✅ Local JSON DB (dev): user ${userId} set to plan ${planType}`);
 }
 
@@ -88,7 +83,10 @@ export async function POST(request: Request) {
   // 3. Apply the change. Any failure returns 500 so the provider retries.
   //    The upsert is idempotent, so retries and duplicate deliveries are safe.
   try {
-    await updateSubscriptionInDb(result.userId, planType);
+    await updateSubscriptionInDb(result.userId, planType, {
+      customerId: result.customerId,
+      subscriptionId: result.subscriptionId,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Database update failed';
     console.error(`❌ Billing webhook ${result.eventType} for user ${result.userId} NOT applied:`, message);

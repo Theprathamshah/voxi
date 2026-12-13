@@ -1,68 +1,124 @@
+# Voxi: Architecture (HLD & LLD)
 
-# Voxi: Audio Extraction & Noise Reduction SaaS
+## 1. High-level design
 
-## Architecture Design Document (HLD & LLD)
+### 1.1 Overview
 
----
+Voxi is **client-heavy, server-light**. All media processing (audio extraction,
+noise removal, encoding) runs in the user's browser with WebAssembly. The server
+only handles accounts, plan limits, payments and feedback, so the cost of
+running Voxi does not grow with the amount of media processed.
 
-## 1. High-Level Design (HLD)
+### 1.2 Components
 
-### 1.1 Architecture Overview
+| Component | Role |
+|---|---|
+| **Next.js app** (Vercel) | Serves the UI, static assets and a few API routes |
+| **ffmpeg.wasm** (single-thread core) | Reads the video, extracts/resamples audio, encodes MP3/WAV, muxes MP4. Self-hosted from `/vendor/ffmpeg` |
+| **RNNoise** (WASM) | Neural-network noise suppression at 48 kHz, run in a Web Worker |
+| **Supabase** | Auth (email/password), `subscriptions` and `feedback` tables, realtime plan updates |
+| **Stripe or Dodo Payments** | Checkout and subscription webhooks, behind one `BillingProvider` interface |
+| **PostHog** | Optional product analytics |
 
-The system architecture follows a "Client-Heavy / Server-Light" model. The heavy lifting of media processing (video-to-audio extraction and AI noise reduction) happens entirely within the user's browser via WebAssembly (WASM). This eliminates the need for expensive GPU cloud infrastructure, dropping server processing costs to zero.
+No COOP/COEP headers are needed: the single-thread ffmpeg core and RNNoise do
+not use `SharedArrayBuffer`.
 
-### 1.2 System Components
+### 1.3 Processing flow
 
-1. **Client Application (Next.js on Vercel):** Serves the static assets, handles routing, and renders the React application.
-2. **Processing Engine (WebAssembly):**
-   - `@ffmpeg/ffmpeg`: Handles container parsing, extracting the audio stream (MP3/WAV) from the input video (MP4/MOV).
-   - `@timephy/rnnoise-wasm`: Processes the raw audio buffer locally to suppress background noise using an RNN (Recurrent Neural Network).
-3. **Authentication & Database (Supabase):** Manages user sessions, OAuth, and tracks free-tier usage limits.
-4. **Payment Gateway (Stripe):** Handles checkout sessions, subscriptions, and webhooks for account upgrades.
+1. The user picks an MP4 and a trim range. The browser checks plan limits (soft paywall).
+2. ffmpeg mounts the file with **WORKERFS**, so the video is read lazily from disk and never copied into memory.
+3. ffmpeg extracts the trimmed audio as **mono 48 kHz 32-bit float PCM**.
+4. If noise removal is on, the samples are transferred (not copied) to a **Web Worker** that runs RNNoise in place and transfers them back. The page stays responsive.
+5. ffmpeg encodes the clean PCM to MP3 or WAV, or muxes it with the original video stream (stream copy) into an MP4.
+6. The result is shown as a Blob URL. Downloading a file consumes one daily export for free users (checked on the server).
 
-### 1.3 Data Flow
+### 1.4 Payment flow
 
-1. User uploads an MP4 file into the browser UI.
-2. Client checks authentication state and verifies the file size against the user's current tier.
-3. The WebAssembly engine loads `ffmpeg.wasm` and extracts the audio track into browser memory.
-4. The WebAssembly engine loads `rnnoise-wasm` and applies the noise suppression model to the audio buffer.
-5. The Client application generates an MP3 `Blob` URL.
-6. If the user is on the Free tier and the file exceeds the free limit, a Stripe paywall blocks the download. Otherwise, the user downloads the final MP3 directly to their hard drive.
+1. `POST /api/billing/checkout` (authenticated) creates a checkout session with the user id in its metadata.
+2. The provider calls `POST /api/billing/webhook`. The signature is verified (Stripe SDK, or Standard Webhooks for Dodo).
+3. The webhook upserts `subscriptions.plan_type` and the provider customer/subscription ids. On any database error it returns 500 so the provider retries.
+4. Supabase Realtime pushes the change to the open page, which shows "upgraded to PRO".
 
----
+## 2. Low-level design
 
-## 2. Low-Level Design (LLD)
+### 2.1 Database (`supabase_schema.sql`)
 
-### 2.1 Database Schema (Supabase / PostgreSQL)
+**`public.subscriptions`** (one row per user, created by a trigger on sign-up)
 
-**Table: `users`** (Auto-managed by Supabase Auth)
+| Column | Notes |
+|---|---|
+| `user_id` | PK, references `auth.users` |
+| `plan_type` | `free` or `pro` |
+| `exports_today`, `last_export_date` | Daily free download counter (UTC day) |
+| `stripe_customer_id`, `stripe_subscription_id` | Billing provider ids (Stripe or Dodo) |
+| `updated_at` | |
 
-- `id` (UUID, Primary Key)
-- `email` (String, Unique)
-- `created_at` (Timestamp)
+RLS: users can read their own row. All writes use the service role on the server.
 
-**Table: `subscriptions`**
+**`public.consume_export(user_id, daily_limit)`**: checks and increments the
+counter in a single `UPDATE`, so parallel requests cannot exceed the limit.
+Callable only by the service role.
 
-- `user_id` (UUID, Foreign Key -> users.id)
-- `stripe_customer_id` (String)
-- `stripe_subscription_id` (String, nullable)
-- `plan_type` (Enum: `free`, `pro`)
-- `credits_used` (Integer, default 0)
+**`public.feedback`**: type, message, optional email and user id, `ip_hash`
+for rate limiting. No public insert policy; inserts go through the API.
 
-### 2.2 Directory Structure (Next.js 16 App Router)
+### 2.2 API routes
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `GET /api/usage` | Bearer token | Current plan and exports left today |
+| `POST /api/usage` | Bearer token | Consume one export (atomic). 400 `limit_reached` when used up |
+| `POST /api/billing/checkout` | Bearer token | Create a checkout session |
+| `POST /api/billing/webhook` | Provider signature | Apply plan changes |
+| `POST /api/feedback` | Optional | Validated, 5 per IP per 10 minutes |
+| `/api/mock-db` | Mock token | Local development only; 404 everywhere else |
+
+The caller is always identified from the `Authorization: Bearer <access token>`
+header (`src/lib/auth/server.ts`), never from a user id in the request.
+
+### 2.3 Directory structure
 
 ```text
-/app
-  /api
-    /stripe-webhook      // Webhook listener for Stripe events (updates Supabase)
-  /dashboard             // Main workspace for authenticated users (protected route)
-  layout.tsx             // Global layout (includes required COOP/COEP headers)
-  page.tsx               // Landing page (marketing, pricing, login)
-/components
-  /AudioPlayer           // UI component for previewing before/after audio
-  /Dropzone              // UI component for handling file drag-and-drop
-  /PaywallModal          // UI component for prompting Stripe checkout
-/lib
-  /audio                 // WebAssembly wrappers (ffmpeg integration, rnnoise execution)
-  /supabase              // Database client configuration and queries
+src/
+  app/
+    page.tsx                 Page: wires hooks and components together
+    layout.tsx               Metadata (OG image, icons), PostHog provider
+    api/                     Routes listed above
+  components/                Header, Toast, SourceVideo (Dropzone + Trimmer),
+                             ExportOptions, ProcessPanel (+ PipelineStatus),
+                             ResultCard, AuthModal, PaywallModal, FeedbackWidget
+  hooks/
+    usePipeline.ts           File, trim range, export settings, processing run
+    useSubscription.ts       Plan + exports left, realtime updates
+    useAuthUser.ts           Current Supabase user
+    useTheme.ts              Light/dark theme
+  lib/
+    audio/
+      audioProcessor.ts      ffmpeg pipeline (WORKERFS, raw PCM, encode/mux)
+      denoise.worker.ts      RNNoise in a Web Worker
+      denoise.ts             Frame-by-frame denoise loop (unit-testable)
+      rnnoise/               Vendored RNNoise WASM + wrapper (48 kHz)
+    auth/                    authFetch (client) and getAuthenticatedUser (server)
+    billing/                 BillingProvider interface, Stripe and Dodo adapters
+    supabase.ts              Supabase clients; mock client for local dev
+    devdb.ts                 JSON store for local mock mode only
+    plans.ts                 Plan limits shared by UI and API
+scripts/
+  copy-ffmpeg.js             Copies ffmpeg.wasm into public/vendor (pre dev/build)
+  make-og-image.js           Builds the 1200x630 social preview image
+  test-webhook.js            Simulate a Stripe upgrade locally
+  test-dodo-webhook.js       Simulate a Dodo upgrade locally
+supabase_schema.sql          Full, re-runnable database schema
 ```
+
+### 2.4 Limits (`src/lib/plans.ts`)
+
+| | Free | Pro |
+|---|---|---|
+| Clip length | 60 s | 10 min |
+| File size | 100 MB | 250 MB |
+| Formats | MP3 128k | MP3 128k/192k/320k, WAV, MP4 |
+| Downloads | 3 per day (server-enforced) | Unlimited |
+
+Length, size and format limits are checked in the browser only, because the
+media never reaches the server.

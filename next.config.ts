@@ -1,25 +1,10 @@
 import type { NextConfig } from "next";
 
+// No COOP/COEP headers: the single-threaded ffmpeg.wasm core and RNNoise do
+// not use SharedArrayBuffer, so cross-origin isolation is not required.
+// (If you switch to @ffmpeg/core-mt, add them back.)
 const nextConfig: NextConfig = {
-  /* config options here */
   reactCompiler: true,
-  async headers() {
-    return [
-      {
-        source: '/(.*)',
-        headers: [
-          {
-            key: 'Cross-Origin-Opener-Policy',
-            value: 'same-origin',
-          },
-          {
-            key: 'Cross-Origin-Embedder-Policy',
-            value: 'require-corp',
-          },
-        ],
-      },
-    ];
-  },
 };
 
 export default nextConfig;

@@ -1,36 +1,69 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Voxi
 
-## Getting Started
+Extract the audio from a video, remove background noise, and download a clean
+MP3, WAV or MP4. Everything runs in the browser with WebAssembly, so files never
+leave the user's device and processing costs nothing on the server.
 
-First, run the development server:
+- **Free plan:** clips up to 60 s, files up to 100 MB, MP3 128k, 3 downloads a day.
+- **Pro plan ($9/month):** clips up to 10 minutes, files up to 250 MB, 192k/320k MP3, WAV and MP4 export, unlimited downloads.
+
+See [hld-lld.md](./hld-lld.md) for the architecture.
+
+## Stack
+
+| Part | Tech |
+|---|---|
+| App | Next.js 16 (App Router), React 19, Tailwind CSS 4 |
+| Media | ffmpeg.wasm (self-hosted), RNNoise (WASM, in a Web Worker) |
+| Auth and database | Supabase |
+| Payments | Stripe or Dodo Payments (`BILLING_PROVIDER`) |
+| Analytics | PostHog (optional) |
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # optional; see below
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+**Without Supabase settings** the app runs in mock mode: sign-in accepts any
+email and password, and data is stored in `.dev-data/` (git-ignored). Mock
+mode only works in `npm run dev`; a production build with no Supabase settings
+disables sign-in.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+To test Pro locally, sign in, copy your mock user id from the browser console,
+then run:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+node scripts/test-webhook.js <user-id> 3000         # Stripe-style event
+node scripts/test-dodo-webhook.js <user-id> 3000    # Dodo event (signed if DODO_PAYMENTS_WEBHOOK_SECRET is set)
+```
 
-## Learn More
+## Set up production
 
-To learn more about Next.js, take a look at the following resources:
+1. **Supabase:** create a project and run [supabase_schema.sql](./supabase_schema.sql)
+   in the SQL editor. The file is safe to re-run after every update.
+2. **Payments:** create a $9/month product. Point the provider's webhook at
+   `https://<your-domain>/api/billing/webhook`.
+   - Stripe events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`.
+   - Dodo events: `subscription.active`, `subscription.renewed`, `subscription.cancelled`, `subscription.expired`, `subscription.on_hold`, `subscription.failed`.
+3. **Environment variables:** set everything in [.env.example](./.env.example) on your host.
+4. **Deploy** (for example Vercel). `npm run build` copies the ffmpeg runtime
+   into `public/vendor/ffmpeg` automatically.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Scripts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Command | What it does |
+|---|---|
+| `npm run dev` / `npm run build` | Copy ffmpeg.wasm into `public/vendor`, then start/build Next.js |
+| `npm run lint` | ESLint |
+| `node scripts/make-og-image.js` | Rebuild `public/og-image.png` (1200×630) from the logo |
+| `node scripts/crop-and-convert.js` | Crop and convert the logo/favicon to WebP |
 
-## Deploy on Vercel
+## Limits are a soft paywall
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Media is processed on the user's device, so the duration, size and format
+limits are checked in the browser and can be bypassed by a determined user.
+The daily download count is enforced on the server. This trade-off is
+intentional: it is what keeps the service free to run.

@@ -80,6 +80,8 @@ export class StripeBillingProvider implements BillingProvider {
         userId,
         plan: 'pro',
         eventType: 'checkout_success',
+        customerId: typeof session.customer === 'string' ? session.customer : session.customer?.id,
+        subscriptionId: typeof session.subscription === 'string' ? session.subscription : session.subscription?.id,
       };
     }
 
@@ -94,6 +96,8 @@ export class StripeBillingProvider implements BillingProvider {
           userId,
           plan: 'free',
           eventType: 'subscription_deleted',
+          customerId: typeof session.customer === 'string' ? session.customer : session.customer?.id,
+          subscriptionId: session.id,
         };
       }
     }
