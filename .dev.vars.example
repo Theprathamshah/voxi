@@ -1,0 +1,13 @@
+# Local secrets for `npm run preview` (Cloudflare Workers runtime on your machine).
+# Copy to .dev.vars (gitignored) and fill in. Same names as .env.example.
+# NEXT_PUBLIC_* values are baked in at build time, so put those in .env.local
+# (or your shell) before running `npm run preview`, not here.
+SUPABASE_SERVICE_ROLE_KEY=
+BILLING_PROVIDER=dodo
+BILLING_MODE=test
+DODO_PAYMENTS_API_KEY=
+DODO_PAYMENTS_PRODUCT_ID=
+DODO_PAYMENTS_WEBHOOK_SECRET=
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+FEEDBACK_IP_SALT=

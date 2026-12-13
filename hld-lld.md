@@ -13,7 +13,7 @@ running Voxi does not grow with the amount of media processed.
 
 | Component | Role |
 |---|---|
-| **Next.js app** (Vercel) | Serves the UI, static assets and a few API routes |
+| **Next.js app** (Cloudflare Workers via `@opennextjs/cloudflare`) | Static UI and assets from Cloudflare's CDN; 5 API routes run as Worker code |
 | **ffmpeg.wasm** (single-thread core) | Reads the video, extracts/resamples audio, encodes MP3/WAV, muxes MP4. Self-hosted from `/vendor/ffmpeg`. Uses Voxi's slim LGPL build from `wasm/ffmpeg-slim` when present, else the full upstream core |
 | **RNNoise** (WASM) | "Standard" noise removal: small and fast, 48 kHz, run in a Web Worker |
 | **DeepFilterNet3** (WASM) | "HD" noise removal: stronger on broadband noise (fans, hiss, music, crowds). 17 MB, fetched from `/vendor/deepfilternet` on first use, then browser-cached. Loaded through our own sandboxed glue (no network/DOM access for the module) |

@@ -54,3 +54,9 @@ graphify-out
 
 # downloaded build assets (scripts/fetch-deepfilter.js)
 /.cache/
+
+# Cloudflare (OpenNext build output, wrangler state, local secrets)
+/.open-next/
+/.wrangler/
+/.dev.vars*
+!/.dev.vars.example

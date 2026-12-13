@@ -49,16 +49,17 @@ node scripts/test-dodo-webhook.js <user-id> 3000    # Dodo event (signed if DODO
    - Stripe events: `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`.
    - Dodo events: `subscription.active`, `subscription.renewed`, `subscription.cancelled`, `subscription.expired`, `subscription.on_hold`, `subscription.failed`.
 3. **Environment variables:** set everything in [.env.example](./.env.example) on your host.
-4. **Deploy** (for example Vercel). `npm run build` copies the ffmpeg runtime
-   into `public/vendor/ffmpeg` automatically. Build the slim ffmpeg core first
-   ([wasm/ffmpeg-slim](./wasm/ffmpeg-slim/README.md)): it is much smaller than
-   the 32 MB upstream core and fits static hosts with per-file limits.
+4. **Deploy to Cloudflare Workers** (free, commercial use allowed): follow
+   [DEPLOY-CLOUDFLARE.md](./DEPLOY-CLOUDFLARE.md). The build serves the slim
+   2.4 MB ffmpeg core from [wasm/ffmpeg-slim](./wasm/ffmpeg-slim/README.md).
 
 ## Scripts
 
 | Command | What it does |
 |---|---|
 | `npm run dev` / `npm run build` | Copy ffmpeg.wasm and download the pinned, checksum-verified DeepFilterNet3 files into `public/vendor`, then start/build Next.js |
+| `npm run preview` | Build for Cloudflare and run it locally on the Workers runtime (port 8787) |
+| `npm run deploy` | Build and deploy to Cloudflare Workers |
 | `npm run lint` | ESLint |
 | `node scripts/make-og-image.js` | Rebuild `public/og-image.png` (1200×630) from the logo |
 | `node scripts/crop-and-convert.js` | Crop and convert the logo/favicon to WebP |

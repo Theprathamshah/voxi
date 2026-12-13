@@ -42,6 +42,10 @@ function pickCore() {
     verifySlim();
     return { from: path.join(slimDir, 'esm'), label: 'slim core (wasm/ffmpeg-slim)' };
   }
+  // Cloudflare serves at most 25 MiB per static file; the full core is 32 MB.
+  if (process.env.WORKERS_CI || process.env.REQUIRE_SLIM_FFMPEG) {
+    fail('wasm/ffmpeg-slim/dist is missing. Cloudflare cannot serve the 32 MB full core: commit the slim build (see wasm/ffmpeg-slim/README.md).');
+  }
   return { from: path.join(root, 'node_modules/@ffmpeg/core/dist/esm'), label: 'full upstream core (@ffmpeg/core)' };
 }
 
