@@ -1,43 +1,15 @@
-/*! coi-serviceworker v0.1.7 | MIT License | https://github.com/gzuidhof/coi-serviceworker */
-if (typeof window === 'undefined') {
-    self.addEventListener("install", () => self.skipWaiting());
-    self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
-
-    self.addEventListener("fetch", event => {
-        if (event.request.cache === "only-if-cached" && event.request.mode !== "same-origin") {
-            return;
-        }
-
-        event.respondWith(
-            fetch(event.request).then(response => {
-                if (response.status === 0) {
-                    return response;
-                }
-
-                const newHeaders = new Headers(response.headers);
-                newHeaders.set("Cross-Origin-Embedder-Policy", "require-corp");
-                newHeaders.set("Cross-Origin-Opener-Policy", "same-origin");
-
-                return new Response(response.body, {
-                    status: response.status,
-                    statusText: response.statusText,
-                    headers: newHeaders
-                });
-            }).catch(e => {
-                console.error(e);
-            })
-        );
-    });
-} else {
-    // Active script in page context to register the worker
-    if (!window.crossOriginIsolated && navigator.serviceWorker) {
-        navigator.serviceWorker.register(window.document.currentScript.src).then(registration => {
-            registration.addEventListener("updatefound", () => {
-                window.location.reload();
-            });
-            if (registration.active && !navigator.serviceWorker.controller) {
-                window.location.reload();
-            }
-        });
-    }
-}
+/*
+ * Retired. Voxi used coi-serviceworker to force cross-origin isolation; it is
+ * no longer needed. Browsers that still have the old worker installed fetch
+ * this file on their next visit, and this version removes itself.
+ * Safe to delete this file a few months after deploying.
+ */
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    self.registration
+      .unregister()
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => clients.forEach((client) => client.navigate(client.url)))
+  );
+});

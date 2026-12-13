@@ -7,6 +7,8 @@ function getStripeInstance() {
     const key = process.env.STRIPE_SECRET_KEY || 'mock_stripe_secret_key';
     stripeInstance = new Stripe(key, {
       apiVersion: '2025-01-27' as any,
+      // fetch-based client: works on Node and on Cloudflare Workers.
+      httpClient: Stripe.createFetchHttpClient(),
     });
   }
   return stripeInstance;
@@ -69,7 +71,9 @@ export class StripeBillingProvider implements BillingProvider {
       if (!sig || !endpointSecret) {
         throw new Error('Missing stripe-signature or STRIPE_WEBHOOK_SECRET');
       }
-      event = stripe.webhooks.constructEvent(rawBody, sig, endpointSecret);
+      // Async variant uses Web Crypto, which is what Cloudflare Workers provide
+      // (the sync one needs Node's crypto and throws there).
+      event = await stripe.webhooks.constructEventAsync(rawBody, sig, endpointSecret);
     }
 
     const session = event.data.object as any;
@@ -80,6 +84,8 @@ export class StripeBillingProvider implements BillingProvider {
         userId,
         plan: 'pro',
         eventType: 'checkout_success',
+        customerId: typeof session.customer === 'string' ? session.customer : session.customer?.id,
+        subscriptionId: typeof session.subscription === 'string' ? session.subscription : session.subscription?.id,
       };
     }
 
@@ -94,6 +100,8 @@ export class StripeBillingProvider implements BillingProvider {
           userId,
           plan: 'free',
           eventType: 'subscription_deleted',
+          customerId: typeof session.customer === 'string' ? session.customer : session.customer?.id,
+          subscriptionId: session.id,
         };
       }
     }

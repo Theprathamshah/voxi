@@ -1,13 +1,21 @@
 import { NextResponse } from 'next/server';
 import { getBillingProvider } from '@/lib/billing/adapter';
+import { getAuthenticatedUser, isMockDevMode } from '@/lib/auth/server';
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => ({}));
-    const { userId, email } = body;
+    const user = await getAuthenticatedUser(request);
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const userId = user.id;
 
-    if (!userId) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+    // Use the verified account email. Mock users have none on the server,
+    // so only in local mock dev do we accept the email from the body.
+    let email = user.email ?? '';
+    if (!email && isMockDevMode()) {
+      const body = await request.json().catch(() => ({}));
+      email = typeof body.email === 'string' ? body.email : '';
     }
 
     const provider = getBillingProvider();

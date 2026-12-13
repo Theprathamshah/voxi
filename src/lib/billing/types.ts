@@ -13,6 +13,10 @@ export interface CheckoutSessionResult {
 export interface WebhookResult {
   userId?: string;
   plan?: 'free' | 'pro';
+  /** Provider customer id (saved so a billing portal can be added later). */
+  customerId?: string;
+  /** Provider subscription id. */
+  subscriptionId?: string;
   eventType: 'checkout_success' | 'subscription_deleted' | 'unhandled';
 }
 

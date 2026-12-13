@@ -10,7 +10,9 @@ const RNNOISE_BUFFER_SIZE = RNNOISE_SAMPLE_LENGTH * 4;
 /**
  *  Constant. Rnnoise only takes operates on 44.1Khz float 32 little endian PCM.
  */
-const PCM_FREQUENCY = 44100;
+// RNNoise is trained on 48 kHz audio (480-sample frames = 10 ms).
+// Upstream Jitsi used 44100 to match its AudioContext; we resample to 48 kHz with ffmpeg.
+const PCM_FREQUENCY = 48000;
 /**
  * Used to shift a 32 bit number by 16 bits.
  */

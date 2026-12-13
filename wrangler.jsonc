@@ -1,0 +1,25 @@
+{
+	// Cloudflare Workers config for Voxi (Next.js via @opennextjs/cloudflare).
+	// Deploy: `npm run deploy` locally, or connect the repo in Workers Builds.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "voxi",
+	"main": ".open-next/worker.js",
+	"compatibility_date": "2026-12-13",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		// Static files (public/, prerendered pages, _next/static) are served
+		// directly by Cloudflare: free and not counted as Worker requests.
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"observability": {
+		"enabled": true
+	},
+	// Runtime settings and secrets live in the Cloudflare dashboard
+	// (Settings -> Variables and Secrets), not in git. keep_vars stops a
+	// deploy from wiping them. See DEPLOY-CLOUDFLARE.md.
+	"keep_vars": true
+	// No R2 incremental cache / image binding / self-reference service:
+	// Voxi has no ISR, revalidation or next/image. Add them if that changes
+	// (https://opennext.js.org/cloudflare/caching).
+}

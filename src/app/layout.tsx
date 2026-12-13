@@ -12,20 +12,24 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Public site URL, used for absolute OG/Twitter image links.
+// Set NEXT_PUBLIC_SITE_URL to the domain you actually serve from.
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://voxi.ai';
+
 export const metadata: Metadata = {
-  metadataBase: new URL('https://voxi.ai'),
+  metadataBase: new URL(SITE_URL),
   title: "Voxi - Voice Isolation & Background Noise Suppression",
   description: "Extract audio from video files and remove background noise entirely in your browser with AI-powered voice isolation.",
   openGraph: {
     title: "Voxi - Voice Isolation & Background Noise Suppression",
     description: "Extract audio from video files and remove background noise entirely in your browser with AI-powered voice isolation.",
-    url: "https://voxi.ai",
+    url: SITE_URL,
     siteName: "Voxi",
     images: [
       {
-        url: "/logo.webp",
-        width: 1024,
-        height: 1024,
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
         alt: "Voxi - Professional Voice Isolation & Audio Extraction",
       },
     ],
@@ -36,12 +40,12 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Voxi - Voice Isolation & Background Noise Suppression",
     description: "Extract audio from video files and remove background noise entirely in your browser with AI-powered voice isolation.",
-    images: ["/logo.webp"],
+    images: ["/og-image.png"],
   },
   icons: {
-    icon: "/icon.png",
-    shortcut: "/icon.png",
-    apple: "/icon.png",
+    icon: "/favicon.webp",
+    shortcut: "/favicon.webp",
+    apple: "/favicon.webp",
   },
 };
 
@@ -57,9 +61,6 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <head>
-        <script src="/coi-serviceworker.js" defer async></script>
-      </head>
       <body className="min-h-full flex flex-col">
         <PHProvider>{children}</PHProvider>
       </body>
