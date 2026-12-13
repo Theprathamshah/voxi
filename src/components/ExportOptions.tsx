@@ -8,9 +8,13 @@ interface ExportOptionsProps {
 }
 
 const BITRATES = ['128k', '192k', '320k', 'wav'] as const;
+const ENGINES = [
+  { id: 'rnnoise', label: 'Standard' },
+  { id: 'deepfilter', label: 'HD' },
+] as const;
 
 export function ExportOptions({ pipeline, isPro, onLockedClick }: ExportOptionsProps) {
-  const { processing, outputFormat, setOutputFormat, denoise, setDenoise, bitrate, setBitrate } = pipeline;
+  const { processing, outputFormat, setOutputFormat, denoise, setDenoise, engine, setEngine, bitrate, setBitrate } = pipeline;
 
   return (
     <section className="bg-zinc-900/40 backdrop-blur-xl border border-zinc-800/80 rounded-2xl p-6 shadow-xl flex flex-col gap-4">
@@ -84,8 +88,32 @@ export function ExportOptions({ pipeline, isPro, onLockedClick }: ExportOptionsP
                 Original Audio
               </button>
             </div>
+            {denoise && (
+              <div className="flex items-center gap-2 mt-1" role="radiogroup" aria-label="Noise removal model">
+                {ENGINES.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    role="radio"
+                    aria-checked={engine === id}
+                    onClick={() => setEngine(id)}
+                    disabled={processing}
+                    className={`flex-1 py-1.5 rounded-lg border text-[10px] font-semibold transition cursor-pointer ${
+                      engine === id
+                        ? 'bg-emerald-500/10 border-emerald-500/70 text-emerald-400'
+                        : 'border-zinc-800 text-zinc-500 hover:border-zinc-700 hover:text-zinc-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="text-[10px] text-zinc-500 leading-normal mt-1">
-              Isolates human speech and suppresses background noise.
+              {!denoise
+                ? 'Keeps the original audio untouched.'
+                : engine === 'deepfilter'
+                  ? 'Deeper AI cleanup for fans, AC, hiss, music and crowds. One-time 17 MB download.'
+                  : 'Fast cleanup. Best for clicks, mains hum and low rumble.'}
             </p>
           </div>
 

@@ -51,3 +51,6 @@ graphify-out
 
 # ffmpeg.wasm runtime, copied from node_modules by scripts/copy-ffmpeg.js
 /public/vendor/
+
+# downloaded build assets (scripts/fetch-deepfilter.js)
+/.cache/

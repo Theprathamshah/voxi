@@ -1,5 +1,7 @@
 import type { FFmpeg } from '@ffmpeg/ffmpeg';
-import { RNNOISE_SAMPLE_RATE } from './denoise';
+import { RNNOISE_SAMPLE_RATE, DenoiseEngine } from './denoise';
+
+export type { DenoiseEngine };
 
 /**
  * Media pipeline, entirely in the browser.
@@ -65,8 +67,13 @@ async function safeDelete(ffmpeg: FFmpeg, path: string) {
   }
 }
 
-/** Runs RNNoise in a Web Worker; resolves with the denoised samples. */
-function denoiseInWorker(samples: Float32Array, onPercent: (percent: number) => void): Promise<Float32Array> {
+/** Runs noise removal in a Web Worker; resolves with the denoised samples. */
+function denoiseInWorker(
+  engine: DenoiseEngine,
+  samples: Float32Array,
+  onPercent: (percent: number) => void,
+  onStatus: (message: string) => void
+): Promise<Float32Array> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./denoise.worker.ts', import.meta.url), { type: 'module' });
 
@@ -74,6 +81,8 @@ function denoiseInWorker(samples: Float32Array, onPercent: (percent: number) => 
       const msg = event.data;
       if (msg.type === 'progress') {
         onPercent(msg.percent);
+      } else if (msg.type === 'status') {
+        onStatus(msg.message);
       } else if (msg.type === 'done') {
         worker.terminate();
         resolve(msg.samples);
@@ -87,7 +96,8 @@ function denoiseInWorker(samples: Float32Array, onPercent: (percent: number) => 
       reject(new Error(`Noise removal worker failed: ${event.message || 'unknown error'}`));
     };
 
-    worker.postMessage({ samples }, [samples.buffer]);
+    const assetBase = `${window.location.origin}/vendor/deepfilternet`;
+    worker.postMessage({ engine, samples, assetBase }, [samples.buffer]);
   });
 }
 
@@ -104,6 +114,8 @@ export interface PipelineOptions {
   denoise: boolean;
   bitrate: '128k' | '192k' | '320k' | 'wav';
   outputFormat: 'audio' | 'video';
+  /** Noise-removal model: 'rnnoise' (fast) or 'deepfilter' (HD). Default rnnoise. */
+  engine?: DenoiseEngine;
 }
 
 /**
@@ -119,7 +131,7 @@ export async function processVideoPipeline(
   options: PipelineOptions,
   onStatus: (message: string) => void
 ): Promise<{ url: string; duration: number }> {
-  const { startTime, endTime, denoise, bitrate, outputFormat } = options;
+  const { startTime, endTime, denoise, bitrate, outputFormat, engine = 'rnnoise' } = options;
   const sampleRate = RNNOISE_SAMPLE_RATE;
   const rawInputArgs = ['-f', 'f32le', '-ar', String(sampleRate), '-ac', '1'];
 
@@ -154,7 +166,12 @@ export async function processVideoPipeline(
 
     if (denoise) {
       onStatus('Applying voice isolation filters...');
-      samples = await denoiseInWorker(samples, (percent) => onStatus(`Enhancing speech clarity... ${percent}%`));
+      samples = await denoiseInWorker(
+        engine,
+        samples,
+        (percent) => onStatus(`Enhancing speech clarity... ${percent}%`),
+        onStatus
+      );
       onStatus('Background noise suppression finished.');
     } else {
       onStatus('Voice isolation disabled. Passing unprocessed audio...');

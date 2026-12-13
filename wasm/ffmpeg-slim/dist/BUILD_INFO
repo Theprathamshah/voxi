@@ -1,0 +1,5 @@
+ffmpeg   4729204c17f756e186d622060088371d10b34f7e (n5.1.4)
+lame     2badea1974ae36cb8312afe99cff1e6b3b5decee
+ffmpeg.wasm c3a763857c5e615ae8674715ad5e4f63ff469e9d (v0.12.10 = @ffmpeg/core 0.12.6)
+emscripten emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.40 (5c27e79dd0a9c4e27ef2326841698cdd4f6b5784)
+license  LGPL-2.1-or-later (no --enable-gpl)

@@ -14,7 +14,7 @@ See [hld-lld.md](./hld-lld.md) for the architecture.
 | Part | Tech |
 |---|---|
 | App | Next.js 16 (App Router), React 19, Tailwind CSS 4 |
-| Media | ffmpeg.wasm (self-hosted), RNNoise (WASM, in a Web Worker) |
+| Media | ffmpeg.wasm (self-hosted); noise removal with RNNoise (Standard) or DeepFilterNet3 (HD), both WASM in a Web Worker |
 | Auth and database | Supabase |
 | Payments | Stripe or Dodo Payments (`BILLING_PROVIDER`) |
 | Analytics | PostHog (optional) |
@@ -50,13 +50,15 @@ node scripts/test-dodo-webhook.js <user-id> 3000    # Dodo event (signed if DODO
    - Dodo events: `subscription.active`, `subscription.renewed`, `subscription.cancelled`, `subscription.expired`, `subscription.on_hold`, `subscription.failed`.
 3. **Environment variables:** set everything in [.env.example](./.env.example) on your host.
 4. **Deploy** (for example Vercel). `npm run build` copies the ffmpeg runtime
-   into `public/vendor/ffmpeg` automatically.
+   into `public/vendor/ffmpeg` automatically. Build the slim ffmpeg core first
+   ([wasm/ffmpeg-slim](./wasm/ffmpeg-slim/README.md)): it is much smaller than
+   the 32 MB upstream core and fits static hosts with per-file limits.
 
 ## Scripts
 
 | Command | What it does |
 |---|---|
-| `npm run dev` / `npm run build` | Copy ffmpeg.wasm into `public/vendor`, then start/build Next.js |
+| `npm run dev` / `npm run build` | Copy ffmpeg.wasm and download the pinned, checksum-verified DeepFilterNet3 files into `public/vendor`, then start/build Next.js |
 | `npm run lint` | ESLint |
 | `node scripts/make-og-image.js` | Rebuild `public/og-image.png` (1200×630) from the logo |
 | `node scripts/crop-and-convert.js` | Crop and convert the logo/favicon to WebP |

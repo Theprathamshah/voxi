@@ -7,8 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "predev": "node scripts/copy-ffmpeg.js",
-    "prebuild": "node scripts/copy-ffmpeg.js"
+    "predev": "node scripts/copy-ffmpeg.js && node scripts/fetch-deepfilter.js",
+    "prebuild": "node scripts/copy-ffmpeg.js && node scripts/fetch-deepfilter.js"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",

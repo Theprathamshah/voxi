@@ -7,6 +7,7 @@ import { processVideoPipeline, PipelineOptions } from '@/lib/audio/audioProcesso
 export type PipelineStep = 'idle' | 'ffmpeg_init' | 'extracting' | 'denoising' | 'encoding' | 'done' | 'error';
 export type Bitrate = PipelineOptions['bitrate'];
 export type OutputFormat = PipelineOptions['outputFormat'];
+export type Engine = NonNullable<PipelineOptions['engine']>;
 
 const MIN_TRIM_GAP = 0.5;
 
@@ -14,7 +15,9 @@ const MIN_TRIM_GAP = 0.5;
 function stepForMessage(msg: string): PipelineStep | null {
   if (msg.includes('Initializing')) return 'ffmpeg_init';
   if (msg.includes('Reading') || msg.includes('Extracting')) return 'extracting';
-  if (msg.includes('Applying') || msg.includes('Enhancing') || msg.includes('Voice')) return 'denoising';
+  if (msg.includes('Applying') || msg.includes('Enhancing') || msg.includes('Voice') || msg.includes('voice model')) {
+    return 'denoising';
+  }
   if (msg.includes('Finalizing') || msg.includes('Exporting') || msg.includes('Muxing') || msg.includes('Generating')) {
     return 'encoding';
   }
@@ -37,6 +40,7 @@ export function usePipeline() {
   const [denoise, setDenoise] = useState(true);
   const [bitrate, setBitrate] = useState<Bitrate>('128k');
   const [outputFormat, setOutputFormat] = useState<OutputFormat>('audio');
+  const [engine, setEngine] = useState<Engine>('rnnoise');
 
   const [processing, setProcessing] = useState(false);
   const [currentStep, setCurrentStep] = useState<PipelineStep>('idle');
@@ -116,6 +120,7 @@ export function usePipeline() {
       video_duration: Number(videoDuration.toFixed(2)),
       trim_duration: Number(trimDuration.toFixed(2)),
       denoise_enabled: denoise,
+      engine,
       bitrate,
       output_format: outputFormat,
     });
@@ -123,7 +128,7 @@ export function usePipeline() {
     try {
       const result = await processVideoPipeline(
         file,
-        { startTime, endTime, denoise, bitrate, outputFormat },
+        { startTime, endTime, denoise, bitrate, outputFormat, engine },
         (msg) => {
           setStatusText(msg);
           const next = stepForMessage(msg);
@@ -142,6 +147,7 @@ export function usePipeline() {
       posthog.capture('pipeline_completed', {
         trim_duration: Number(trimDuration.toFixed(2)),
         denoise_enabled: denoise,
+        engine,
         bitrate,
         output_format: outputFormat,
         output_duration: Number(result.duration.toFixed(2)),
@@ -158,7 +164,7 @@ export function usePipeline() {
 
   return {
     file, videoUrl, videoDuration, startTime, endTime,
-    denoise, setDenoise, bitrate, setBitrate, outputFormat, setOutputFormat,
+    denoise, setDenoise, engine, setEngine, bitrate, setBitrate, outputFormat, setOutputFormat,
     processing, setProcessing, currentStep, statusText, outputUrl, cleanedDuration,
     loadFile, clear, changeStart, changeEnd, run,
   };

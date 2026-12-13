@@ -14,21 +14,22 @@ running Voxi does not grow with the amount of media processed.
 | Component | Role |
 |---|---|
 | **Next.js app** (Vercel) | Serves the UI, static assets and a few API routes |
-| **ffmpeg.wasm** (single-thread core) | Reads the video, extracts/resamples audio, encodes MP3/WAV, muxes MP4. Self-hosted from `/vendor/ffmpeg` |
-| **RNNoise** (WASM) | Neural-network noise suppression at 48 kHz, run in a Web Worker |
+| **ffmpeg.wasm** (single-thread core) | Reads the video, extracts/resamples audio, encodes MP3/WAV, muxes MP4. Self-hosted from `/vendor/ffmpeg`. Uses Voxi's slim LGPL build from `wasm/ffmpeg-slim` when present, else the full upstream core |
+| **RNNoise** (WASM) | "Standard" noise removal: small and fast, 48 kHz, run in a Web Worker |
+| **DeepFilterNet3** (WASM) | "HD" noise removal: stronger on broadband noise (fans, hiss, music, crowds). 17 MB, fetched from `/vendor/deepfilternet` on first use, then browser-cached. Loaded through our own sandboxed glue (no network/DOM access for the module) |
 | **Supabase** | Auth (email/password), `subscriptions` and `feedback` tables, realtime plan updates |
 | **Stripe or Dodo Payments** | Checkout and subscription webhooks, behind one `BillingProvider` interface |
 | **PostHog** | Optional product analytics |
 
-No COOP/COEP headers are needed: the single-thread ffmpeg core and RNNoise do
-not use `SharedArrayBuffer`.
+No COOP/COEP headers are needed: the single-thread ffmpeg core and both noise
+models do not use `SharedArrayBuffer`.
 
 ### 1.3 Processing flow
 
 1. The user picks an MP4 and a trim range. The browser checks plan limits (soft paywall).
 2. ffmpeg mounts the file with **WORKERFS**, so the video is read lazily from disk and never copied into memory.
 3. ffmpeg extracts the trimmed audio as **mono 48 kHz 32-bit float PCM**.
-4. If noise removal is on, the samples are transferred (not copied) to a **Web Worker** that runs RNNoise in place and transfers them back. The page stays responsive.
+4. If noise removal is on, the samples are transferred (not copied) to a **Web Worker** that runs the chosen model (RNNoise or DeepFilterNet3) in place and transfers them back. The page stays responsive. Each model's algorithmic delay (RNNoise 960 samples, DeepFilterNet3 1440) is removed, so audio stays in sync with the video.
 5. ffmpeg encodes the clean PCM to MP3 or WAV, or muxes it with the original video stream (stream copy) into an MP4.
 6. The result is shown as a Blob URL. Downloading a file consumes one daily export for free users (checked on the server).
 
@@ -95,19 +96,23 @@ src/
   lib/
     audio/
       audioProcessor.ts      ffmpeg pipeline (WORKERFS, raw PCM, encode/mux)
-      denoise.worker.ts      RNNoise in a Web Worker
-      denoise.ts             Frame-by-frame denoise loop (unit-testable)
+      denoise.worker.ts      Runs RNNoise or DeepFilterNet3 in a Web Worker
+      denoise.ts             Delay-compensated frame loop (unit-testable)
       rnnoise/               Vendored RNNoise WASM + wrapper (48 kHz)
+      deepfilter/            Sandboxed loader for the DeepFilterNet3 WASM build
     auth/                    authFetch (client) and getAuthenticatedUser (server)
     billing/                 BillingProvider interface, Stripe and Dodo adapters
     supabase.ts              Supabase clients; mock client for local dev
     devdb.ts                 JSON store for local mock mode only
     plans.ts                 Plan limits shared by UI and API
 scripts/
-  copy-ffmpeg.js             Copies ffmpeg.wasm into public/vendor (pre dev/build)
+  copy-ffmpeg.js             Copies ffmpeg.wasm (slim core if built) into public/vendor (pre dev/build)
+  fetch-deepfilter.js        Downloads pinned DeepFilterNet3 model + WASM, verifies SHA-256
   make-og-image.js           Builds the 1200x630 social preview image
   test-webhook.js            Simulate a Stripe upgrade locally
   test-dodo-webhook.js       Simulate a Dodo upgrade locally
+wasm/ffmpeg-slim/            Recipe for the slim LGPL ffmpeg.wasm core (Dockerfile, components, build)
+.github/workflows/ffmpeg-slim.yml  Builds that core on GitHub Actions (manual trigger)
 supabase_schema.sql          Full, re-runnable database schema
 ```
 
