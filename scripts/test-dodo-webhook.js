@@ -4,9 +4,14 @@
  * 
  * Usage:
  *   node scripts/test-dodo-webhook.js <USER_ID> [PORT]
+ *
+ * If DODO_PAYMENTS_WEBHOOK_SECRET is set, the event is signed exactly like
+ * Dodo does (Standard Webhooks), so it also tests signature verification.
+ * Otherwise it sends the dev-only bypass header.
  */
 
 const http = require('http');
+const crypto = require('crypto');
 
 const userId = process.argv[2];
 const port = process.argv[3] || '3000';
@@ -19,10 +24,11 @@ if (!userId) {
 }
 
 const mockPayload = {
-  id: 'evt_dodo_' + Math.random().toString(36).substring(2, 10),
+  business_id: 'bus_test',
   type: 'subscription.active',
-  created_at: new Date().toISOString(),
+  timestamp: new Date().toISOString(),
   data: {
+    payload_type: 'Subscription',
     subscription_id: 'sub_dodo_' + Math.random().toString(36).substring(2, 10),
     customer_id: 'cus_dodo_' + Math.random().toString(36).substring(2, 10),
     status: 'active',
@@ -34,6 +40,25 @@ const mockPayload = {
 
 const payloadString = JSON.stringify(mockPayload);
 
+const secret = process.env.DODO_PAYMENTS_WEBHOOK_SECRET;
+const signatureHeaders = {};
+if (secret) {
+  const webhookId = 'msg_' + crypto.randomBytes(8).toString('hex');
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const key = Buffer.from(secret.startsWith('whsec_') ? secret.slice(6) : secret, 'base64');
+  const signature = crypto
+    .createHmac('sha256', key)
+    .update(`${webhookId}.${timestamp}.${payloadString}`)
+    .digest('base64');
+  signatureHeaders['webhook-id'] = webhookId;
+  signatureHeaders['webhook-timestamp'] = timestamp;
+  signatureHeaders['webhook-signature'] = `v1,${signature}`;
+  console.log('Signing event with DODO_PAYMENTS_WEBHOOK_SECRET (Standard Webhooks).');
+} else {
+  signatureHeaders['x-bypass-signature'] = 'true'; // dev-only bypass
+  console.log('No DODO_PAYMENTS_WEBHOOK_SECRET set: using the dev-only signature bypass.');
+}
+
 const options = {
   hostname: 'localhost',
   port: parseInt(port),
@@ -42,8 +67,7 @@ const options = {
   headers: {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(payloadString),
-    'x-dodo-signature': 'mock_dodo_signature', 
-    'x-bypass-signature': 'true' // tells development webhook receiver to bypass Dodo signature verification
+    ...signatureHeaders,
   }
 };
 
