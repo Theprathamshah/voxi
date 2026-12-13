@@ -10,8 +10,21 @@ const isMockMode =
   !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY.includes('placeholder');
 
-if (isMockMode && typeof window !== 'undefined') {
+// Mock auth is a local-development convenience only. A production build with
+// missing/placeholder Supabase config must NOT quietly fall back to it.
+const isDevelopment = process.env.NODE_ENV === 'development';
+const useMockClient = isMockMode && isDevelopment;
+const isMisconfiguredProduction = isMockMode && !isDevelopment;
+
+if (useMockClient && typeof window !== 'undefined') {
   console.log('⚠️ Running Supabase in Local Mock Mode. Auth & DB queries will use localStorage and /api/mock-db.');
+}
+
+if (isMisconfiguredProduction) {
+  console.error(
+    '❌ Supabase is not configured (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY missing or placeholder). ' +
+    'Sign-in is DISABLED. Set these environment variables and redeploy.'
+  );
 }
 
 // Keep the real clients initialized to prevent import crashes
@@ -32,6 +45,17 @@ const realSupabaseAdmin = typeof window === 'undefined'
       }
     )
   : null as any;
+
+// Stable fake user id per email, so each test email is its own account
+// (previously every login shared one id).
+function mockUserIdForEmail(email: string): string {
+  const normalized = (email || '').trim().toLowerCase();
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = ((hash << 5) + hash + normalized.charCodeAt(i)) >>> 0;
+  }
+  return 'mock_user_' + hash.toString(36);
+}
 
 // Mock access token format; must match MOCK_TOKEN_PREFIX in lib/auth/server.ts.
 // The server only accepts these tokens in local development.
@@ -84,7 +108,7 @@ class MockSupabaseClient {
     
     async signUp({ email }: any): Promise<{ data: { user: any; session: any }; error: any }> {
       if (typeof window === 'undefined') return { data: { user: null, session: null }, error: null };
-      const userId = 'mock_user_' + Math.random().toString(36).substring(2, 9);
+      const userId = mockUserIdForEmail(email);
       const user = { id: userId, email };
       localStorage.setItem('voxi_mock_user', JSON.stringify(user));
       
@@ -105,25 +129,15 @@ class MockSupabaseClient {
     
     async signInWithPassword({ email }: any): Promise<{ data: { user: any; session: any }; error: any }> {
       if (typeof window === 'undefined') return { data: { user: null, session: null }, error: null };
-      const userId = 'mock_user_123'; // Static user ID for easy simulation
+      const userId = mockUserIdForEmail(email);
       const user = { id: userId, email };
       localStorage.setItem('voxi_mock_user', JSON.stringify(user));
-      
-      // Check/create mock subscription without overriding premium status
-      try {
-        const checkRes = await fetch('/api/mock-db', { headers: mockAuthHeaders(userId) });
-        const existing = await checkRes.json();
-        
-        if (!checkRes.ok || existing.error || existing.plan_type !== 'pro') {
-          await fetch('/api/mock-db', {
-            method: 'POST',
-            headers: mockAuthHeaders(userId),
-            body: JSON.stringify({ plan_type: 'pro' })
-          });
-        }
-      } catch (err) {
-        console.error('Mock DB check/create failed:', err);
-      }
+
+      // Never grant a plan on login. Existing records keep their plan; new ones
+      // start on free (the GET returns free defaults until something is written).
+      // To test Pro locally, run the real upgrade path:
+      //   node scripts/test-webhook.js <mock user id>
+      console.log(`[Mock auth] Signed in as ${userId}`);
 
       window.dispatchEvent(new Event('voxi_auth_change'));
       return { data: { user, session: { user } }, error: null };
@@ -234,8 +248,51 @@ class MockSupabaseClient {
   }
 }
 
+// Used when a production build is missing Supabase config: every auth call
+// fails with a visible error instead of silently using mock auth.
+const NOT_CONFIGURED_ERROR = {
+  message: 'Sign-in is temporarily unavailable (authentication is not configured). Please try again later.',
+};
+
+class DisabledSupabaseClient {
+  auth = {
+    async getSession() {
+      return { data: { session: null }, error: null };
+    },
+    onAuthStateChange(callback: (event: string, session: any) => void) {
+      setTimeout(() => callback('INITIAL_SESSION', null), 0);
+      return { data: { subscription: { unsubscribe: () => {} } } };
+    },
+    async signUp() {
+      return { data: { user: null, session: null }, error: NOT_CONFIGURED_ERROR };
+    },
+    async signInWithPassword() {
+      return { data: { user: null, session: null }, error: NOT_CONFIGURED_ERROR };
+    },
+    async signOut() {
+      return { error: null };
+    },
+  };
+
+  from(table: string) {
+    return realSupabase.from(table);
+  }
+
+  channel(name: string) {
+    return realSupabase.channel(name);
+  }
+
+  removeChannel(channel: any) {
+    return realSupabase.removeChannel(channel);
+  }
+}
+
 // Export the active clients
-export const supabase = isMockMode ? (new MockSupabaseClient() as any) : realSupabase;
+export const supabase = useMockClient
+  ? (new MockSupabaseClient() as any)
+  : isMisconfiguredProduction
+    ? (new DisabledSupabaseClient() as any)
+    : realSupabase;
 export const supabaseAdmin = realSupabaseAdmin;
 export const IS_SUPABASE_MOCKED = isMockMode;
 export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
