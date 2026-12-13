@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local benchmarks
 /benchmark.md
+
+# graphify 
+graphify-out

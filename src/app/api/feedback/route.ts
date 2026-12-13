@@ -2,13 +2,18 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import fs from 'fs';
 import path from 'path';
+import { getAuthenticatedUser } from '@/lib/auth/server';
 
 const FEEDBACK_DB_PATH = path.join(process.cwd(), 'src/lib/feedback_db.json');
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { email, type, message, userId } = body;
+    const { email, type, message } = body;
+
+    // Feedback can be anonymous; when logged in, attribute it to the verified user only.
+    const authedUser = await getAuthenticatedUser(request);
+    const userId = authedUser?.id ?? null;
 
     if (!message || !type) {
       return NextResponse.json({ error: 'Feedback message and type are required' }, { status: 400 });

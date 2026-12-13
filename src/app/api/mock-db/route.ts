@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { getAuthenticatedUser, isMockDevMode } from '@/lib/auth/server';
 
 const MOCK_DB_PATH = path.join(process.cwd(), 'src/lib/mock_db.json');
 
@@ -26,13 +27,22 @@ function writeDb(db: any) {
   }
 }
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const userId = searchParams.get('userId');
+// This route only exists for local development without a Supabase project.
+// Everywhere else it behaves as if it does not exist.
+function notFound() {
+  return NextResponse.json({ error: 'Not found' }, { status: 404 });
+}
 
-  if (!userId) {
-    return NextResponse.json({ error: 'userId parameter is required' }, { status: 400 });
-  }
+function unauthorized() {
+  return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+}
+
+export async function GET(request: Request) {
+  if (!isMockDevMode()) return notFound();
+
+  const user = await getAuthenticatedUser(request);
+  if (!user) return unauthorized();
+  const userId = user.id;
 
   const db = readDb();
   const subscription = db[userId] || {
@@ -49,13 +59,17 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isMockDevMode()) return notFound();
+
+  const user = await getAuthenticatedUser(request);
+  if (!user) return unauthorized();
+  const userId = user.id;
+
   try {
     const body = await request.json();
-    const { userId, ...updateData } = body;
-
-    if (!userId) {
-      return NextResponse.json({ error: 'userId is required' }, { status: 400 });
-    }
+    // Never let the body choose (or change) which user is written.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { userId: _ignored, user_id: _ignored2, ...updateData } = body;
 
     const db = readDb();
     db[userId] = {

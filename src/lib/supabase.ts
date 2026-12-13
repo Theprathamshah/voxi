@@ -33,6 +33,15 @@ const realSupabaseAdmin = typeof window === 'undefined'
     )
   : null as any;
 
+// Mock access token format; must match MOCK_TOKEN_PREFIX in lib/auth/server.ts.
+// The server only accepts these tokens in local development.
+function mockAuthHeaders(userId: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer mock:${userId}`,
+  };
+}
+
 // Define Mock client class for local testing and zero-setup trials
 class MockSupabaseClient {
   auth = {
@@ -41,7 +50,7 @@ class MockSupabaseClient {
       const userStr = localStorage.getItem('voxi_mock_user');
       if (!userStr) return { data: { session: null } };
       const user = JSON.parse(userStr);
-      return { data: { session: { user, access_token: 'mock_token' } } };
+      return { data: { session: { user, access_token: `mock:${user.id}` } } };
     },
     
     onAuthStateChange(callback: (event: string, session: any) => void) {
@@ -83,8 +92,8 @@ class MockSupabaseClient {
       try {
         await fetch('/api/mock-db', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, plan_type: 'free' })
+          headers: mockAuthHeaders(userId),
+          body: JSON.stringify({ plan_type: 'free' })
         });
       } catch (err) {
         console.error('Mock DB initialize failed:', err);
@@ -102,14 +111,14 @@ class MockSupabaseClient {
       
       // Check/create mock subscription without overriding premium status
       try {
-        const checkRes = await fetch(`/api/mock-db?userId=${userId}`);
+        const checkRes = await fetch('/api/mock-db', { headers: mockAuthHeaders(userId) });
         const existing = await checkRes.json();
         
         if (!checkRes.ok || existing.error || existing.plan_type !== 'pro') {
           await fetch('/api/mock-db', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId, plan_type: 'pro' })
+            headers: mockAuthHeaders(userId),
+            body: JSON.stringify({ plan_type: 'pro' })
           });
         }
       } catch (err) {
@@ -142,7 +151,7 @@ class MockSupabaseClient {
           const user = JSON.parse(userStr);
 
           try {
-            const res = await fetch(`/api/mock-db?userId=${user.id}`);
+            const res = await fetch('/api/mock-db', { headers: mockAuthHeaders(user.id) });
             const data = await res.json();
             return { data, error: data.error ? data : null };
           } catch (err: any) {
@@ -151,10 +160,13 @@ class MockSupabaseClient {
         }
       }),
       upsert: async (row: any) => {
+        const userStr = typeof window !== 'undefined' ? localStorage.getItem('voxi_mock_user') : null;
+        if (!userStr) return { data: null, error: { message: 'Not logged in' } };
+        const user = JSON.parse(userStr);
         try {
           const res = await fetch('/api/mock-db', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: mockAuthHeaders(user.id),
             body: JSON.stringify(row)
           });
           const data = await res.json();
@@ -182,7 +194,7 @@ class MockSupabaseClient {
             if (userStr) {
               const user = JSON.parse(userStr);
               try {
-                const res = await fetch(`/api/mock-db?userId=${user.id}`);
+                const res = await fetch('/api/mock-db', { headers: mockAuthHeaders(user.id) });
                 if (res.ok) {
                   const data = await res.json();
                   const dataStr = JSON.stringify(data);

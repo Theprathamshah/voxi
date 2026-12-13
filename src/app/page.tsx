@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import posthog from 'posthog-js';
 import { processVideoPipeline, destroyRnnoise } from '@/lib/audio/audioProcessor';
 import { supabase } from '@/lib/supabase';
+import { authFetch } from '@/lib/auth/client';
 import { User } from '@supabase/supabase-js';
 import { 
   FileVideo, 
@@ -181,7 +182,7 @@ export default function Home() {
 
     const fetchSubscription = async () => {
       try {
-        const res = await fetch(`/api/usage?userId=${user.id}`);
+        const res = await authFetch('/api/usage');
         if (res.ok) {
           const data = await res.json();
           setSubscription({
@@ -315,13 +316,14 @@ export default function Home() {
     setCheckoutError(null);
 
     try {
-      const res = await fetch('/api/billing/checkout', {
+      const res = await authFetch('/api/billing/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
+        // The server identifies the user from the auth token; email is only
+        // used as a fallback in local mock mode.
         body: JSON.stringify({
-          userId: user.id,
           email: user.email,
         }),
       });
@@ -347,13 +349,12 @@ export default function Home() {
     setFeedbackSuccess(false);
 
     try {
-      const res = await fetch('/api/feedback', {
+      const res = await authFetch('/api/feedback', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId: user?.id,
           email: feedbackEmail,
           type: feedbackType,
           message: feedbackMessage,
@@ -416,17 +417,13 @@ export default function Home() {
     // Free user usage tracking
     setProcessing(true);
     try {
-      const res = await fetch('/api/usage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: user.id })
-      });
+      const res = await authFetch('/api/usage', { method: 'POST' });
       const data = await res.json();
 
       if (res.ok) {
         triggerFileDownload();
         // Fetch updated subscription status to refresh the remaining exports badge in header
-        const usageRes = await fetch(`/api/usage?userId=${user.id}`);
+        const usageRes = await authFetch('/api/usage');
         if (usageRes.ok) {
           const usageData = await usageRes.json();
           setSubscription({
